@@ -108,12 +108,18 @@ def run_windows_wfp_session(settings: Settings, profile: ExtensionProfile) -> in
     allow_arg = ",".join(allow)
     hosts_map = resolved.dns_map()
     hosts_arg = ",".join(f"{host}={ip}" for host, ip in hosts_map.items())
+    policies_path = paths.policies / "policies.json"
     cmd = [str(enforcer), "--app", str(firefox), "--allow", allow_arg]
     if hosts_arg:
         cmd.extend(["--hosts", hosts_arg])
+    if policies_path.is_file():
+        cmd.extend(["--policies", str(policies_path)])
+    else:
+        print("WARNING: policies.json missing; Firefox extensions may not load.", flush=True)
     print("Starting Windows WFP enforcer (fail-closed for Firefox app).", flush=True)
     print(f"Allowlist entries: {len(allow)} (DNS/IPv6 blocked by default)", flush=True)
     print(f"Pinned hosts entries: {len(hosts_map)} (temporary Windows hosts block)", flush=True)
+    print(f"Policies: {policies_path}", flush=True)
     enforcer_proc = subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
@@ -253,4 +259,5 @@ def _resolve_host_windows(host: str) -> list[str]:
 class _NoopRunner:
     def run(self, argv, *, check=True, input_text=None, timeout=None):
         raise ConfigError(f"command execution is not available in Windows WFP mode: {argv}")
+
 

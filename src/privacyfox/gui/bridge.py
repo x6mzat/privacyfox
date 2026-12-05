@@ -320,10 +320,13 @@ class HelperBridge(QObject):
         enforcer_log = paths.runtime / "wfp-enforcer.log"
         hosts_map = resolved.dns_map()
         hosts_arg = ",".join(f"{host}={ip}" for host, ip in hosts_map.items())
+        policies_path = paths.policies / "policies.json"
         # Launch elevated enforcer (UAC prompt if needed). GUI process stays non-elevated.
         arg_parts = ["'--app'", f"'{str(firefox)}'", "'--allow'", f"'{','.join(allow)}'"]
         if hosts_arg:
             arg_parts.extend(["'--hosts'", f"'{hosts_arg}'"])
+        if policies_path.is_file():
+            arg_parts.extend(["'--policies'", f"'{str(policies_path)}'"])
         ps_args = "@(" + ",".join(arg_parts) + ")"
         ps = subprocess.run(
             [

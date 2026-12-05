@@ -175,6 +175,11 @@ class PrivacyFoxWfpEnforcer {
     static string hostsOriginal = null;
     static bool hostsModified = false;
     static readonly object hostsLock = new object();
+    static string policiesBackup = null;
+    static bool policiesExisted = false;
+    static bool policiesInstalled = false;
+    static readonly object policiesLock = new object();
+    static string appPathGlobal = null;
 
     const string HostsBegin = "# BEGIN privacyfox-wfp";
     const string HostsEnd = "# END privacyfox-wfp";
@@ -187,25 +192,29 @@ class PrivacyFoxWfpEnforcer {
     static int Main(string[] args) {
         Console.WriteLine("INFO admin=" + IsAdmin());
         string app = null;
+        string policies = null;
         var allow = new List<string>();
         var hosts = new List<string>();
         for (int i = 0; i < args.Length; i++) {
             if (args[i] == "--app" && i + 1 < args.Length) app = Path.GetFullPath(args[++i]);
             else if (args[i] == "--allow" && i + 1 < args.Length) allow.AddRange(args[++i].Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
             else if (args[i] == "--hosts" && i + 1 < args.Length) hosts.AddRange(args[++i].Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
+            else if (args[i] == "--policies" && i + 1 < args.Length) policies = Path.GetFullPath(args[++i]);
         }
         if (string.IsNullOrEmpty(app) || !File.Exists(app)) {
-            Console.Error.WriteLine("Usage: PrivacyFoxWfpEnforcer.exe --app <firefox.exe> --allow ip:port,... [--hosts host=ip,...]");
+            Console.Error.WriteLine("Usage: PrivacyFoxWfpEnforcer.exe --app <firefox.exe> --allow ip:port,... [--hosts host=ip,...] [--policies policies.json]");
             return 2;
         }
+        appPathGlobal = app;
         Console.CancelKeyPress += (s, e) => { e.Cancel = true; running = false; };
         try {
-            string err = Install(app, allow.ToArray(), hosts.ToArray());
+            string err = Install(app, allow.ToArray(), hosts.ToArray(), policies);
             if (err != "OK") { Console.Error.WriteLine(err); Console.Out.Flush(); return 1; }
             Console.WriteLine("READY");
             Console.WriteLine("APP=" + app);
             Console.WriteLine("ALLOW=" + string.Join(",", allow.ToArray()));
             Console.WriteLine("HOSTS=" + hosts.Count);
+            Console.WriteLine("POLICIES=" + (policies ?? ""));
             Console.Out.Flush();
             while (running) Thread.Sleep(250);
             return 0;
@@ -217,9 +226,11 @@ class PrivacyFoxWfpEnforcer {
         }
     }
 
-    static string Install(string appPath, string[] allow, string[] hosts) {
+    static string Install(string appPath, string[] allow, string[] hosts, string policiesPath) {
         string hostsErr = InstallHosts(hosts);
         if (hostsErr != "OK") return hostsErr;
+        string polErr = InstallPolicies(policiesPath);
+        if (polErr != "OK") return polErr;
 
         var session = new FWPM_SESSION0();
         session.flags = FWPM_SESSION_FLAG_DYNAMIC;
@@ -378,6 +389,119 @@ class PrivacyFoxWfpEnforcer {
         catch { }
     }
 
+    static string InstallPolicies(string sourcePath) {
+        if (string.IsNullOrEmpty(sourcePath)) return "OK";
+        try {
+            if (!File.Exists(sourcePath)) return "Policies file not found: " + sourcePath;
+            lock (policiesLock) {
+                string target = GetPoliciesPath();
+                string dir = Path.GetDirectoryName(target);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                // Recover stale marker from a previous crashed run before installing.
+                TryRecoverStalePolicies(target);
+
+                policiesExisted = File.Exists(target);
+                policiesBackup = policiesExisted
+                    ? target + ".privacyfox-backup-" + Process.GetCurrentProcess().Id
+                    : null;
+                string marker = target + ".privacyfox-marker";
+                if (policiesExisted) File.Copy(target, policiesBackup, true);
+                File.WriteAllText(marker, policiesBackup ?? "NONE", new UTF8Encoding(false));
+                File.Copy(sourcePath, target, true);
+                policiesInstalled = true;
+            }
+            Console.WriteLine("POLICIES_OK " + GetPoliciesPath());
+            return "OK";
+        }
+        catch (Exception ex) {
+            return "Failed to install Firefox policies: " + ex.Message;
+        }
+    }
+
+    static void CleanupPolicies() {
+        try {
+            lock (policiesLock) {
+                string target = GetPoliciesPath();
+                string marker = target + ".privacyfox-marker";
+                if (!policiesInstalled && !File.Exists(marker)) return;
+
+                string backup = policiesBackup;
+                bool existed = policiesExisted;
+                if (File.Exists(marker)) {
+                    try {
+                        var m = (File.ReadAllText(marker, Encoding.UTF8) ?? "").Trim();
+                        if (m == "NONE") { existed = false; backup = null; }
+                        else if (m.Length > 0) { existed = true; backup = m; }
+                    } catch { }
+                }
+
+                if (existed && !string.IsNullOrEmpty(backup) && File.Exists(backup)) {
+                    File.Copy(backup, target, true);
+                    try { File.Delete(backup); } catch { }
+                }
+                else if (!existed && File.Exists(target)) {
+                    // Only delete if it looks like our managed session file.
+                    try {
+                        var txt = File.ReadAllText(target, Encoding.UTF8);
+                        if (txt.IndexOf("privacyfox", StringComparison.OrdinalIgnoreCase) >= 0)
+                            File.Delete(target);
+                    } catch { }
+                }
+                try { if (File.Exists(marker)) File.Delete(marker); } catch { }
+                if (!string.IsNullOrEmpty(policiesBackup) && File.Exists(policiesBackup)) {
+                    try { File.Delete(policiesBackup); } catch { }
+                }
+                policiesInstalled = false;
+                policiesExisted = false;
+                policiesBackup = null;
+            }
+            Console.WriteLine("POLICIES_CLEANED");
+        }
+        catch (Exception ex) {
+            Console.Error.WriteLine("POLICIES_CLEANUP_FAILED: " + ex.Message);
+        }
+    }
+
+    static void TryRecoverStalePolicies(string target) {
+        try {
+            string marker = target + ".privacyfox-marker";
+            if (!File.Exists(marker)) return;
+            string m = (File.ReadAllText(marker, Encoding.UTF8) ?? "").Trim();
+            if (m == "NONE") {
+                if (File.Exists(target)) {
+                    var txt = File.ReadAllText(target, Encoding.UTF8);
+                    if (txt.IndexOf("privacyfox", StringComparison.OrdinalIgnoreCase) >= 0)
+                        File.Delete(target);
+                }
+            }
+            else if (m.Length > 0 && File.Exists(m)) {
+                File.Copy(m, target, true);
+                try { File.Delete(m); } catch { }
+            }
+            try { File.Delete(marker); } catch { }
+            Console.WriteLine("POLICIES_STALE_RECOVERED");
+        }
+        catch (Exception ex) {
+            Console.Error.WriteLine("POLICIES_STALE_RECOVERY_FAILED: " + ex.Message);
+        }
+    }
+
+    static string GetPoliciesPath() {
+        // Firefox reads <install-dir>\distribution\policies.json on Windows.
+        // Prefer the directory containing the launched firefox.exe.
+        try {
+            if (!string.IsNullOrEmpty(appPathGlobal)) {
+                string exeDir = Path.GetDirectoryName(appPathGlobal);
+                if (!string.IsNullOrEmpty(exeDir)) {
+                    return Path.Combine(exeDir, @"distribution\policies.json");
+                }
+            }
+        } catch { }
+        string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        string pfx86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        return Path.Combine(pf, @"Mozilla Firefox\distribution\policies.json");
+    }
+
     static bool IsSafeHost(string host) {
         if (string.IsNullOrEmpty(host) || host.Length > 253) return false;
         foreach (char c in host) {
@@ -528,6 +652,16 @@ class PrivacyFoxWfpEnforcer {
             appIdBlobPtr = IntPtr.Zero;
         }
         CleanupHosts();
+        CleanupPolicies();
     }
 }
+
+
+
+
+
+
+
+
+
 
