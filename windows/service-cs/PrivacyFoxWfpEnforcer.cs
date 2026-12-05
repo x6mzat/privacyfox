@@ -389,6 +389,31 @@ class PrivacyFoxWfpEnforcer {
         catch { }
     }
 
+    static void MakeWritable(string path) {
+        try {
+            if (!string.IsNullOrEmpty(path) && File.Exists(path)) {
+                var attrs = File.GetAttributes(path);
+                if ((attrs & FileAttributes.ReadOnly) != 0) {
+                    File.SetAttributes(path, attrs & ~FileAttributes.ReadOnly);
+                }
+            }
+        } catch { }
+    }
+
+    static void DeleteFileIfExists(string path) {
+        try {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
+            MakeWritable(path);
+            File.Delete(path);
+        } catch { }
+    }
+
+    static void CopyOverwrite(string source, string target) {
+        MakeWritable(target);
+        File.Copy(source, target, true);
+        MakeWritable(target);
+    }
+
     static string InstallPolicies(string sourcePath) {
         if (string.IsNullOrEmpty(sourcePath)) return "OK";
         try {
@@ -405,9 +430,12 @@ class PrivacyFoxWfpEnforcer {
                     ? target + ".privacyfox-backup-" + Process.GetCurrentProcess().Id
                     : null;
                 string marker = target + ".privacyfox-marker";
-                if (policiesExisted) File.Copy(target, policiesBackup, true);
+                if (policiesExisted) {
+                    MakeWritable(target);
+                    File.Copy(target, policiesBackup, true);
+                }
                 File.WriteAllText(marker, policiesBackup ?? "NONE", new UTF8Encoding(false));
-                File.Copy(sourcePath, target, true);
+                CopyOverwrite(sourcePath, target);
                 policiesInstalled = true;
             }
             Console.WriteLine("POLICIES_OK " + GetPoliciesPath());
@@ -436,20 +464,20 @@ class PrivacyFoxWfpEnforcer {
                 }
 
                 if (existed && !string.IsNullOrEmpty(backup) && File.Exists(backup)) {
-                    File.Copy(backup, target, true);
-                    try { File.Delete(backup); } catch { }
+                    CopyOverwrite(backup, target);
+                    DeleteFileIfExists(backup);
                 }
                 else if (!existed && File.Exists(target)) {
                     // Only delete if it looks like our managed session file.
                     try {
                         var txt = File.ReadAllText(target, Encoding.UTF8);
                         if (txt.IndexOf("privacyfox", StringComparison.OrdinalIgnoreCase) >= 0)
-                            File.Delete(target);
+                            DeleteFileIfExists(target);
                     } catch { }
                 }
-                try { if (File.Exists(marker)) File.Delete(marker); } catch { }
+                DeleteFileIfExists(marker);
                 if (!string.IsNullOrEmpty(policiesBackup) && File.Exists(policiesBackup)) {
-                    try { File.Delete(policiesBackup); } catch { }
+                    DeleteFileIfExists(policiesBackup);
                 }
                 policiesInstalled = false;
                 policiesExisted = false;
@@ -471,14 +499,14 @@ class PrivacyFoxWfpEnforcer {
                 if (File.Exists(target)) {
                     var txt = File.ReadAllText(target, Encoding.UTF8);
                     if (txt.IndexOf("privacyfox", StringComparison.OrdinalIgnoreCase) >= 0)
-                        File.Delete(target);
+                        DeleteFileIfExists(target);
                 }
             }
             else if (m.Length > 0 && File.Exists(m)) {
-                File.Copy(m, target, true);
-                try { File.Delete(m); } catch { }
+                CopyOverwrite(m, target);
+                DeleteFileIfExists(m);
             }
-            try { File.Delete(marker); } catch { }
+            DeleteFileIfExists(marker);
             Console.WriteLine("POLICIES_STALE_RECOVERED");
         }
         catch (Exception ex) {
@@ -655,6 +683,7 @@ class PrivacyFoxWfpEnforcer {
         CleanupPolicies();
     }
 }
+
 
 
 
