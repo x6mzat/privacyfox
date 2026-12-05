@@ -327,6 +327,7 @@ class HelperBridge(QObject):
             arg_parts.extend(["'--hosts'", f"'{hosts_arg}'"])
         if policies_path.is_file():
             arg_parts.extend(["'--policies'", f"'{str(policies_path)}'"])
+        arg_parts.extend(["'--log'", f"'{str(enforcer_log)}'"])
         ps_args = "@(" + ",".join(arg_parts) + ")"
         ps = subprocess.run(
             [
@@ -334,8 +335,7 @@ class HelperBridge(QObject):
                 (
                     f"$p=Start-Process -FilePath '{str(enforcer)}' "
                     f"-ArgumentList {ps_args} "
-                    f"-Verb RunAs -PassThru -WindowStyle Hidden "
-                    f"-RedirectStandardOutput '{str(enforcer_log)}' -RedirectStandardError '{str(enforcer_log)}.err'; "
+                    f"-Verb RunAs -PassThru -WindowStyle Hidden; "
                     "$p.Id"
                 ),
             ],

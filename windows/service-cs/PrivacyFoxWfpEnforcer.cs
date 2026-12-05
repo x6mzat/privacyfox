@@ -6,6 +6,21 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
+class TeeWriter : TextWriter {
+    TextWriter a;
+    TextWriter b;
+    public TeeWriter(TextWriter a, TextWriter b) { this.a = a; this.b = b; }
+    public override Encoding Encoding { get { return Encoding.UTF8; } }
+    public override void WriteLine(string value) {
+        try { a.WriteLine(value); } catch { }
+        try { b.WriteLine(value); b.Flush(); } catch { }
+    }
+    public override void Write(string value) {
+        try { a.Write(value); } catch { }
+        try { b.Write(value); b.Flush(); } catch { }
+    }
+}
+
 class PrivacyFoxWfpEnforcer {
     const uint RPC_C_AUTHN_WINNT = 10;
     const uint FWPM_SESSION_FLAG_DYNAMIC = 0x00000001;
@@ -190,9 +205,9 @@ class PrivacyFoxWfpEnforcer {
     }
 
     static int Main(string[] args) {
-        Console.WriteLine("INFO admin=" + IsAdmin());
         string app = null;
         string policies = null;
+        string logPath = null;
         var allow = new List<string>();
         var hosts = new List<string>();
         for (int i = 0; i < args.Length; i++) {
@@ -200,16 +215,33 @@ class PrivacyFoxWfpEnforcer {
             else if (args[i] == "--allow" && i + 1 < args.Length) allow.AddRange(args[++i].Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
             else if (args[i] == "--hosts" && i + 1 < args.Length) hosts.AddRange(args[++i].Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
             else if (args[i] == "--policies" && i + 1 < args.Length) policies = Path.GetFullPath(args[++i]);
+            else if (args[i] == "--log" && i + 1 < args.Length) logPath = Path.GetFullPath(args[++i]);
         }
+
+        StreamWriter logWriter = null;
+        if (!string.IsNullOrEmpty(logPath)) {
+            try {
+                string logDir = Path.GetDirectoryName(logPath);
+                if (!string.IsNullOrEmpty(logDir)) Directory.CreateDirectory(logDir);
+                logWriter = new StreamWriter(logPath, false, new UTF8Encoding(false)) { AutoFlush = true };
+                Console.SetOut(new TeeWriter(Console.Out, logWriter));
+                Console.SetError(new TeeWriter(Console.Error, logWriter));
+            } catch (Exception ex) {
+                Console.Error.WriteLine("LOG_OPEN_FAILED: " + ex.Message);
+            }
+        }
+
+        Console.WriteLine("INFO admin=" + IsAdmin());
         if (string.IsNullOrEmpty(app) || !File.Exists(app)) {
-            Console.Error.WriteLine("Usage: PrivacyFoxWfpEnforcer.exe --app <firefox.exe> --allow ip:port,... [--hosts host=ip,...] [--policies policies.json]");
+            Console.Error.WriteLine("Usage: PrivacyFoxWfpEnforcer.exe --app <firefox.exe> --allow ip:port,... [--hosts host=ip,...] [--policies policies.json] [--log path]");
+            if (logWriter != null) { try { logWriter.Dispose(); } catch { } }
             return 2;
         }
         appPathGlobal = app;
         Console.CancelKeyPress += (s, e) => { e.Cancel = true; running = false; };
         try {
             string err = Install(app, allow.ToArray(), hosts.ToArray(), policies);
-            if (err != "OK") { Console.Error.WriteLine(err); Console.Out.Flush(); return 1; }
+            if (err != "OK") { Console.Error.WriteLine(err); Console.Out.Flush(); if (logWriter != null) logWriter.Flush(); return 1; }
             Console.WriteLine("READY");
             Console.WriteLine("APP=" + app);
             Console.WriteLine("ALLOW=" + string.Join(",", allow.ToArray()));
@@ -223,6 +255,7 @@ class PrivacyFoxWfpEnforcer {
             Cleanup();
             Console.WriteLine("CLEANED");
             Console.Out.Flush();
+            if (logWriter != null) { try { logWriter.Dispose(); } catch { } }
         }
     }
 
