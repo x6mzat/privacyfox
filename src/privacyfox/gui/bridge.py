@@ -322,19 +322,23 @@ class HelperBridge(QObject):
         hosts_arg = ",".join(f"{host}={ip}" for host, ip in hosts_map.items())
         policies_path = paths.policies / "policies.json"
         # Launch elevated enforcer (UAC prompt if needed). GUI process stays non-elevated.
-        arg_parts = ["'--app'", f"'{str(firefox)}'", "'--allow'", f"'{','.join(allow)}'"]
+        arg_parts = ["--app", str(firefox), "--allow", ",".join(allow)]
         if hosts_arg:
-            arg_parts.extend(["'--hosts'", f"'{hosts_arg}'"])
+            arg_parts.extend(["--hosts", hosts_arg])
         if policies_path.is_file():
-            arg_parts.extend(["'--policies'", f"'{str(policies_path)}'"])
-        arg_parts.extend(["'--log'", f"'{str(enforcer_log)}'"])
-        ps_args = "@(" + ",".join(arg_parts) + ")"
+            arg_parts.extend(["--policies", str(policies_path)])
+        arg_parts.extend(["--log", str(enforcer_log)])
+        # Pass a single argument string. Start-Process -ArgumentList string[]
+        # has quoting bugs on PS 5.1 when values contain spaces.
+        arg_str = " ".join('"' + a.replace('"', '\\"') + '"' for a in arg_parts)
+        ps_arg_literal = "'" + arg_str.replace("'", "''") + "'"
+        enforcer_path = str(enforcer).replace("'", "''")
         ps = subprocess.run(
             [
                 "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
                 (
-                    f"$p=Start-Process -FilePath '{str(enforcer)}' "
-                    f"-ArgumentList {ps_args} "
+                    f"$p=Start-Process -FilePath '{enforcer_path}' "
+                    f"-ArgumentList {ps_arg_literal} "
                     f"-Verb RunAs -PassThru -WindowStyle Hidden; "
                     "$p.Id"
                 ),
