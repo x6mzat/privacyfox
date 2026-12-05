@@ -143,7 +143,7 @@ def _default_profile_dirs() -> list[Path]:
     package_data = Path(__file__).resolve().parent / "data" / "extensions"
     if sys.platform == "win32":
         local = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
-        program_data = Path(os.environ.get("ProgramData", r"C:\ProgramData"))
+        program_data = Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData"))
         return [
             package_data,
             local / "privacyfox" / "extensions",

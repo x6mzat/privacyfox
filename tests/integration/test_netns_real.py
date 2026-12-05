@@ -21,7 +21,7 @@ from privacyfox.util import new_session_id
 pytestmark = [pytest.mark.integration, pytest.mark.privileged]
 
 _INTEGRATION = os.environ.get("PRIVACYFOX_INTEGRATION") == "1"
-_ROOT = os.geteuid() == 0
+_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
 
 
 def _require_integration() -> None:

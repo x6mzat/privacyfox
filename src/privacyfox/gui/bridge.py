@@ -8,6 +8,7 @@ worker threads so the window never freezes.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import subprocess
@@ -217,10 +218,8 @@ class HelperBridge(QObject):
             was_ready = self._ready
             self._ready = False
         if self._is_windows_preview:
-            try:
+            with contextlib.suppress(Exception):
                 self._stop_windows_preview()
-            except Exception:
-                pass
             return
         if was_ready:
             try:
@@ -249,12 +248,13 @@ class HelperBridge(QObject):
         return StatusSnapshot(state=SessionState.IDLE, message="Preview session closed")
 
     def _start_windows_wfp(self, profile_slug: str) -> None:
+        import socket
+        import time
+
         from privacyfox.config import ProfileCatalog, resolve_profile
         from privacyfox.core.profile import SessionProfile, select_persona
         from privacyfox.models import SessionPaths
         from privacyfox.util import find_firefox, new_session_id
-        import socket
-        import time
 
         if self._preview_proc is not None and self._preview_proc.poll() is None:
             raise PrivacyFoxError("A session is already running")
@@ -448,10 +448,8 @@ class HelperBridge(QObject):
                 enforcer.terminate()
                 enforcer.wait(timeout=5)
             except Exception:
-                try:
+                with contextlib.suppress(Exception):
                     enforcer.kill()
-                except Exception:
-                    pass
         try:
             session.cleanup()
         except Exception as exc:
@@ -483,10 +481,8 @@ class HelperBridge(QObject):
             try:
                 proc.wait(timeout=5)
             except Exception:
-                try:
+                with contextlib.suppress(Exception):
                     proc.kill()
-                except Exception:
-                    pass
         if profile_path is not None:
             terminate_firefox_for_profile(profile_path)
         # If there is no monitor-owned process (edge case), tear down enforcer.
@@ -495,10 +491,8 @@ class HelperBridge(QObject):
                 enforcer.terminate()
                 enforcer.wait(timeout=5)
             except Exception:
-                try:
+                with contextlib.suppress(Exception):
                     enforcer.kill()
-                except Exception:
-                    pass
 
     # ------------------------------------------------------------------
     # Internals

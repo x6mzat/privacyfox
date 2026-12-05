@@ -3,12 +3,16 @@ from __future__ import annotations
 import io
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
-import sys
 
-pytestmark = pytest.mark.skipif(sys.platform == 'win32', reason='Linux helper daemon tests (POSIX fcntl/pwd/getuid semantics)')
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Linux helper daemon tests (POSIX fcntl/pwd/getuid semantics)",
+)
+
 import yaml
 
 from helpers import FakeRunner, make_xpi
@@ -22,7 +26,6 @@ from privacyfox.helper.daemon import (
     _validate_environment,
 )
 from privacyfox.util import sha256_file
-import sys
 
 
 def settings_for(tmp_path: Path, *, firefox: Path | None = None) -> Settings:

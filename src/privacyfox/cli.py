@@ -13,6 +13,7 @@ Ctrl+C stops the browser and removes the sandbox.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 import time
 from collections.abc import Sequence
@@ -196,10 +197,8 @@ def _configure_console() -> None:
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is None:
             continue
-        try:
+        with contextlib.suppress(Exception):
             reconfigure(errors="replace")
-        except Exception:
-            pass
 
 
 def main(argv: Sequence[str] | None = None) -> int:

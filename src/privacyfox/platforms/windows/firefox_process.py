@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 _POWERSHELL_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -34,7 +35,7 @@ def firefox_launch_args(
     ]
 
 
-def wait_for_firefox_exit(proc: subprocess.Popen, profile: Path | str) -> int:
+def wait_for_firefox_exit(proc: subprocess.Popen[Any], profile: Path | str) -> int:
     """Wait for ``proc`` and, on Windows, for any Firefox using ``profile``."""
 
     code = proc.wait()

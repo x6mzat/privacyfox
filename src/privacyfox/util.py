@@ -7,13 +7,12 @@ import ipaddress
 import os
 import re
 import secrets
+import shutil
+import sys
 from collections.abc import Iterable
 from pathlib import Path
 
 from privacyfox.constants import FIREFOX_BINARY_CANDIDATES, SESSION_ID_LENGTH
-import sys
-import shutil
-
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,31}$")
 _HOSTNAME_RE = re.compile(

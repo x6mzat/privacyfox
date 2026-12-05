@@ -1,5 +1,6 @@
 ﻿from __future__ import annotations
 
+import contextlib
 import os
 import socket
 import subprocess
@@ -160,10 +161,8 @@ def run_windows_wfp_session(settings: Settings, profile: ExtensionProfile) -> in
         try:
             _stop_enforcer(enforcer_proc)
         finally:
-            try:
+            with contextlib.suppress(Exception):
                 session.cleanup()
-            except Exception:
-                pass
 
 
 def _wait_for_ready(proc: subprocess.Popen[str], timeout: float) -> None:
@@ -206,14 +205,10 @@ def _stop_enforcer(proc: subprocess.Popen[str]) -> None:
         try:
             proc.wait(timeout=5)
         except Exception:
-            try:
+            with contextlib.suppress(Exception):
                 proc.kill()
-            except Exception:
-                pass
-    try:
+    with contextlib.suppress(Exception):
         proc.wait(timeout=2)
-    except Exception:
-        pass
 
 
 def _write_windows_homepage(paths: SessionPaths) -> None:

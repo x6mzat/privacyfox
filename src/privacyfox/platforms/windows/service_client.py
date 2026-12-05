@@ -25,7 +25,7 @@ class ServiceStatus:
     message: str
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "ServiceStatus":
+    def from_dict(cls, data: dict[str, Any]) -> ServiceStatus:
         return cls(
             service=str(data.get("service", "")),
             version=str(data.get("version", "")),
@@ -45,7 +45,7 @@ def _read_exact(handle: int, n: int) -> bytes:
     import ctypes
     from ctypes import wintypes
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
     ReadFile = kernel32.ReadFile
     ReadFile.argtypes = [wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
     ReadFile.restype = wintypes.BOOL
@@ -67,7 +67,7 @@ def _write_all(handle: int, data: bytes) -> None:
     import ctypes
     from ctypes import wintypes
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
     WriteFile = kernel32.WriteFile
     WriteFile.argtypes = [wintypes.HANDLE, wintypes.LPCVOID, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
     WriteFile.restype = wintypes.BOOL
@@ -89,7 +89,7 @@ def _pipe_call(payload: dict[str, Any], *, timeout_ms: int = 2000) -> dict[str, 
     import ctypes
     from ctypes import wintypes
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
     GENERIC_READ = 0x80000000
     GENERIC_WRITE = 0x40000000
     OPEN_EXISTING = 3

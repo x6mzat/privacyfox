@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import pytest
 import sys
+
+import pytest
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="bubblewrap sandbox is Linux-specific")
 

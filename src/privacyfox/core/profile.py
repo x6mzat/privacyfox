@@ -15,13 +15,15 @@ privileges.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
 import random
 import shutil
-import time
 import stat
+import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -716,13 +718,14 @@ class SessionProfile:
 
 def _rmtree_force(path: Path) -> None:
     def onexc(func: Any, target: str, _exc: Exception) -> None:
-        try:
+        with contextlib.suppress(OSError):
             os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
-        except OSError:
-            pass
         func(target)
 
-    shutil.rmtree(path, onexc=onexc)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=onexc)
+    else:
+        shutil.rmtree(path, onerror=onexc)
 
 
 def _unescape_mount(value: str) -> str:
