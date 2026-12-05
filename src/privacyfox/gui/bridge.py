@@ -330,7 +330,7 @@ class HelperBridge(QObject):
         arg_parts.extend(["--log", str(enforcer_log)])
         # Pass a single argument string. Start-Process -ArgumentList string[]
         # has quoting bugs on PS 5.1 when values contain spaces.
-        arg_str = " ".join('"' + a.replace('"', '\\"') + '"' for a in arg_parts)
+        arg_str = subprocess.list2cmdline(arg_parts)
         ps_arg_literal = "'" + arg_str.replace("'", "''") + "'"
         enforcer_path = str(enforcer).replace("'", "''")
         ps = subprocess.run(
