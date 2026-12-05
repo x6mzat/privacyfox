@@ -318,18 +318,19 @@ class HelperBridge(QObject):
             raise PrivacyFoxError(f"WFP enforcer missing: {enforcer}. Build windows/service-cs/PrivacyFoxWfpEnforcer.cs with csc.exe.")
 
         enforcer_log = paths.runtime / "wfp-enforcer.log"
-        enforcer_cmd = [
-            str(enforcer),
-            "--app", str(firefox),
-            "--allow", ",".join(allow),
-        ]
+        hosts_map = resolved.dns_map()
+        hosts_arg = ",".join(f"{host}={ip}" for host, ip in hosts_map.items())
         # Launch elevated enforcer (UAC prompt if needed). GUI process stays non-elevated.
+        arg_parts = ["'--app'", f"'{str(firefox)}'", "'--allow'", f"'{','.join(allow)}'"]
+        if hosts_arg:
+            arg_parts.extend(["'--hosts'", f"'{hosts_arg}'"])
+        ps_args = "@(" + ",".join(arg_parts) + ")"
         ps = subprocess.run(
             [
                 "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
                 (
                     f"$p=Start-Process -FilePath '{str(enforcer)}' "
-                    f"-ArgumentList @('--app','{str(firefox)}','--allow','{','.join(allow)}') "
+                    f"-ArgumentList {ps_args} "
                     f"-Verb RunAs -PassThru -WindowStyle Hidden "
                     f"-RedirectStandardOutput '{str(enforcer_log)}' -RedirectStandardError '{str(enforcer_log)}.err'; "
                     "$p.Id"

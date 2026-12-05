@@ -1,7 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 
 class PrivacyFoxWfpEnforcer {
@@ -170,6 +172,12 @@ class PrivacyFoxWfpEnforcer {
     static IntPtr engine = IntPtr.Zero;
     static IntPtr appIdBlobPtr = IntPtr.Zero;
     static volatile bool running = true;
+    static string hostsOriginal = null;
+    static bool hostsModified = false;
+    static readonly object hostsLock = new object();
+
+    const string HostsBegin = "# BEGIN privacyfox-wfp";
+    const string HostsEnd = "# END privacyfox-wfp";
 
     static bool IsAdmin() {
         try { return new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent()).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator); }
@@ -180,21 +188,24 @@ class PrivacyFoxWfpEnforcer {
         Console.WriteLine("INFO admin=" + IsAdmin());
         string app = null;
         var allow = new List<string>();
+        var hosts = new List<string>();
         for (int i = 0; i < args.Length; i++) {
             if (args[i] == "--app" && i + 1 < args.Length) app = Path.GetFullPath(args[++i]);
             else if (args[i] == "--allow" && i + 1 < args.Length) allow.AddRange(args[++i].Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
+            else if (args[i] == "--hosts" && i + 1 < args.Length) hosts.AddRange(args[++i].Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
         }
         if (string.IsNullOrEmpty(app) || !File.Exists(app)) {
-            Console.Error.WriteLine("Usage: PrivacyFoxWfpEnforcer.exe --app <firefox.exe> --allow ip:port,ip:port");
+            Console.Error.WriteLine("Usage: PrivacyFoxWfpEnforcer.exe --app <firefox.exe> --allow ip:port,... [--hosts host=ip,...]");
             return 2;
         }
         Console.CancelKeyPress += (s, e) => { e.Cancel = true; running = false; };
         try {
-            string err = Install(app, allow.ToArray());
+            string err = Install(app, allow.ToArray(), hosts.ToArray());
             if (err != "OK") { Console.Error.WriteLine(err); Console.Out.Flush(); return 1; }
             Console.WriteLine("READY");
             Console.WriteLine("APP=" + app);
             Console.WriteLine("ALLOW=" + string.Join(",", allow.ToArray()));
+            Console.WriteLine("HOSTS=" + hosts.Count);
             Console.Out.Flush();
             while (running) Thread.Sleep(250);
             return 0;
@@ -206,7 +217,10 @@ class PrivacyFoxWfpEnforcer {
         }
     }
 
-    static string Install(string appPath, string[] allow) {
+    static string Install(string appPath, string[] allow, string[] hosts) {
+        string hostsErr = InstallHosts(hosts);
+        if (hostsErr != "OK") return hostsErr;
+
         var session = new FWPM_SESSION0();
         session.flags = FWPM_SESSION_FLAG_DYNAMIC;
         session.displayData = new FWPM_DISPLAY_DATA0 { name = "privacyfox", description = "privacyfox dynamic WFP session" };
@@ -254,6 +268,133 @@ class PrivacyFoxWfpEnforcer {
         if (e != null) return e;
 
         return "OK";
+    }
+
+    static string InstallHosts(string[] entries) {
+        // Always clean stale block from a previous crashed/killed run.
+        TryRemoveStaleBlock();
+        if (entries == null || entries.Length == 0) return "OK";
+        var mappings = new List<string>();
+        foreach (var raw in entries) {
+            var s = (raw ?? "").Trim();
+            if (s.Length == 0) continue;
+            int eq = s.IndexOf('=');
+            if (eq <= 0 || eq == s.Length - 1) return "Invalid hosts mapping: " + s;
+            string host = s.Substring(0, eq).Trim().ToLowerInvariant();
+            string ip = s.Substring(eq + 1).Trim();
+            if (!IsSafeHost(host) || !IsIpv4(ip)) return "Invalid hosts mapping: " + s;
+            mappings.Add(ip + " " + host);
+        }
+        if (mappings.Count == 0) return "OK";
+        try {
+            lock (hostsLock) {
+                string path = GetHostsPath();
+                hostsOriginal = File.ReadAllText(path, Encoding.UTF8);
+                string cleaned = RemoveBlock(hostsOriginal);
+                var sb = new StringBuilder();
+                sb.Append(cleaned);
+                if (!cleaned.EndsWith("\n")) sb.Append("\r\n");
+                sb.AppendLine(HostsBegin);
+                foreach (var line in mappings) sb.AppendLine(line);
+                sb.AppendLine(HostsEnd);
+                File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+                hostsModified = true;
+            }
+            FlushDns();
+            Console.WriteLine("HOSTS_OK " + mappings.Count);
+            return "OK";
+        }
+        catch (Exception ex) {
+            return "Failed to install pinned hosts: " + ex.Message;
+        }
+    }
+
+    static void CleanupHosts() {
+        try {
+            lock (hostsLock) {
+                if (!hostsModified) {
+                    // Still remove stale block from a crashed previous run.
+                    TryRemoveStaleBlock();
+                    return;
+                }
+                string path = GetHostsPath();
+                string current = File.ReadAllText(path, Encoding.UTF8);
+                string cleaned = RemoveBlock(current);
+                File.WriteAllText(path, cleaned, new UTF8Encoding(false));
+                hostsModified = false;
+                hostsOriginal = null;
+            }
+            FlushDns();
+            Console.WriteLine("HOSTS_CLEANED");
+        }
+        catch (Exception ex) {
+            Console.Error.WriteLine("HOSTS_CLEANUP_FAILED: " + ex.Message);
+        }
+    }
+
+    static void TryRemoveStaleBlock() {
+        try {
+            string path = GetHostsPath();
+            if (!File.Exists(path)) return;
+            string current = File.ReadAllText(path, Encoding.UTF8);
+            if (current.IndexOf(HostsBegin, StringComparison.Ordinal) < 0) return;
+            string cleaned = RemoveBlock(current);
+            File.WriteAllText(path, cleaned, new UTF8Encoding(false));
+            FlushDns();
+            Console.WriteLine("HOSTS_STALE_CLEANED");
+        }
+        catch { }
+    }
+
+    static string RemoveBlock(string text) {
+        if (text == null) return "";
+        int start = text.IndexOf(HostsBegin, StringComparison.Ordinal);
+        if (start < 0) return text;
+        int end = text.IndexOf(HostsEnd, start, StringComparison.Ordinal);
+        if (end < 0) return text.Substring(0, start);
+        end += HostsEnd.Length;
+        // also remove trailing newline after block
+        if (end < text.Length && text[end] == '\r') end++;
+        if (end < text.Length && text[end] == '\n') end++;
+        return text.Remove(start, end - start);
+    }
+
+    static string GetHostsPath() {
+        string sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        return Path.Combine(sys, @"drivers\etc\hosts");
+    }
+
+    static void FlushDns() {
+        try {
+            var psi = new ProcessStartInfo("ipconfig.exe", "/flushdns");
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = true;
+            using (var p = Process.Start(psi)) {
+                if (p != null) p.WaitForExit(15000);
+            }
+        }
+        catch { }
+    }
+
+    static bool IsSafeHost(string host) {
+        if (string.IsNullOrEmpty(host) || host.Length > 253) return false;
+        foreach (char c in host) {
+            if (!(char.IsLetterOrDigit(c) || c == '-' || c == '.')) return false;
+        }
+        return host.IndexOf("..", StringComparison.Ordinal) < 0 && !host.StartsWith(".") && !host.EndsWith(".");
+    }
+
+    static bool IsIpv4(string ip) {
+        var p = (ip ?? "").Split('.');
+        if (p.Length != 4) return false;
+        for (int i = 0; i < 4; i++) {
+            byte b;
+            if (!byte.TryParse(p[i], out b)) return false;
+            if (p[i].Length > 1 && p[i][0] == '0') return false; // reject ambiguous
+        }
+        return true;
     }
 
     static string AddFilterV6Loopback(uint actionType, string name, ulong weight) {
@@ -386,5 +527,7 @@ class PrivacyFoxWfpEnforcer {
             try { FwpmFreeMemory0(ref appIdBlobPtr); } catch { }
             appIdBlobPtr = IntPtr.Zero;
         }
+        CleanupHosts();
     }
 }
+
