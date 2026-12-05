@@ -16,7 +16,10 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-pytest.importorskip("PyQt6.QtWidgets")
+try:
+    pytest.importorskip("PyQt6.QtWidgets")
+except Exception as exc:  # pragma: no cover - environment-dependent
+    pytest.skip(f"PyQt6 GUI not usable in this environment: {exc}", allow_module_level=True)
 
 from PyQt6.QtWidgets import QApplication
 
