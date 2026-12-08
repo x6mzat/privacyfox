@@ -1,6 +1,6 @@
 # privacyFox
 
-[![CI](https://github.com/nxaxa/privacyfox/actions/workflows/ci.yml/badge.svg)](https://github.com/nxaxa/privacyfox/actions/workflows/ci.yml)
+[![CI](https://github.com/x6mzat/privacyfox/actions/workflows/ci.yml/badge.svg)](https://github.com/x6mzat/privacyfox/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 privacyFox is a **privacy-focused Firefox launcher for Linux** (Arch-first) that runs Firefox inside a **dedicated network namespace** with a **default-drop kill switch**. It is built for people who want a practical, transparent “browser VPN” workflow with strong local isolation, ephemeral profiles, and honest security boundaries.
@@ -82,7 +82,7 @@ verification stays on. `privacyfox doctor` must show no `✗` failures before yo
 start a real session.
 
 ```bash
-git clone https://github.com/nxaxa/privacyfox.git
+git clone https://github.com/x6mzat/privacyfox.git
 cd privacyfox
 
 python -m venv .venv
@@ -628,7 +628,7 @@ tests/                   unit/integration tests
 
 ## Repository
 
-https://github.com/nxaxa/privacyfox
+https://github.com/x6mzat/privacyfox
 
 ## License
 
