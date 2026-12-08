@@ -26,9 +26,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/nxaxa/privacyfox"
-Repository = "https://github.com/nxaxa/privacyfox"
-Issues = "https://github.com/nxaxa/privacyfox/issues"
+Homepage = "https://github.com/x6mzat/privacyfox"
+Repository = "https://github.com/x6mzat/privacyfox"
+Issues = "https://github.com/x6mzat/privacyfox/issues"
 
 [project.optional-dependencies]
 dev = [
