@@ -44,6 +44,13 @@ endpoints:
   - host: free-amsterdam-https-6.cloudflingcdn.com
     ips: [86.54.29.49]
     ports: [443]
+  # Runtime-discovered Amsterdam endpoint (returned by the 1VPN control API,
+  # 2026-12-18). The extension may select this hostname at session time even
+  # though it is not present in the shipped XPI, so pin it explicitly: without
+  # this entry the fail-closed allowlist would not match the real egress host.
+  - host: free-amsterdam-https-4-1.cloudwidecdn.com
+    ips: [91.221.190.53]
+    ports: [443]
 
   # Free Singapore proxy data endpoints.
   - host: free-singapore-https-1.cloudburstcdn.com
@@ -92,3 +99,12 @@ notes: >-
   1VPN's "spoof geolocation" setting disabled; privacyFox already disables
   WebRTC and enforces RFP. Endpoint IPs are pinned at profile authoring time
   and should be refreshed when the vendor changes infrastructure.
+
+  SECURITY WARNING: these free HTTPS proxy endpoints terminate TLS themselves
+  and present their own certificate instead of the origin site's certificate.
+  Firefox then rejects HTTPS sites with SSL_ERROR_BAD_CERT_DOMAIN while 1VPN is
+  connected (for example www.youtube.com receives a certificate valid only for
+  free-amsterdam-https-4-1.cloudwidecdn.com). HSTS sites forbid exceptions --
+  never add one, that would accept a man-in-the-middle. This profile is for
+  leak testing only, not for real HTTPS browsing. Use a system VPN
+  (WireGuard/OpenVPN) or a local SOCKS proxy if real sites must load.

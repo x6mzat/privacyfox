@@ -29,6 +29,8 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 - README Quick Start now documents the secure verification-default path; `PRIVACYFOX_REQUIRE_VERIFICATION=0` moved to a clearly separated development/lab-only section.
 
 ### Security
+- Documented that the free 1VPN HTTPS proxy endpoints terminate TLS with their own certificate and therefore break HTTPS sites with `SSL_ERROR_BAD_CERT_DOMAIN`; added an explicit "do not add exceptions" warning to the README and profile notes.
+- Pinned the runtime-discovered `free-amsterdam-https-4-1.cloudwidecdn.com` endpoint so the fail-closed allowlist matches the host the extension actually connects to.
 - `media.navigator.enabled` is disabled and locked as part of the WebRTC/media hardening set.
 - CDN/DNS rotation no longer widens the firewall allowlist automatically.
 

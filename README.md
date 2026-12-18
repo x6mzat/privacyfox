@@ -7,6 +7,8 @@ privacyFox is a **privacy-focused Firefox launcher for Linux** (Arch-first) that
 
 > **Important:** privacyFox is **not a system VPN**. It routes and constrains the launched Firefox session through an extension-based VPN/proxy workflow inside an isolated netns. Other apps on your system are not protected by it.
 
+> **1VPN free-proxy warning:** the bundled 1VPN profile uses free “HTTPS proxy” endpoints that terminate TLS with their own certificate. While 1VPN is connected, Firefox rejects HTTPS sites with `SSL_ERROR_BAD_CERT_DOMAIN` — e.g. `www.youtube.com` gets a certificate valid only for `free-amsterdam-https-4-1.cloudwidecdn.com`. HSTS sites do not allow exceptions: **do not add one**, that would accept a man-in-the-middle. This profile is for leak testing, not real browsing. Use a system VPN (WireGuard/OpenVPN) or a local SOCKS proxy when real HTTPS sites must load.
+
 ---
 
 ## Why privacyFox?
