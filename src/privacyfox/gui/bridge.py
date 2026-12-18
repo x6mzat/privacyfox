@@ -254,6 +254,7 @@ class HelperBridge(QObject):
         from privacyfox.config import ProfileCatalog, resolve_profile
         from privacyfox.core.profile import SessionProfile, select_persona
         from privacyfox.models import SessionPaths
+        from privacyfox.platforms.windows.wfp_session import find_wfp_enforcer
         from privacyfox.util import find_firefox, new_session_id
 
         if self._preview_proc is not None and self._preview_proc.poll() is None:
@@ -312,8 +313,7 @@ class HelperBridge(QObject):
                 "session homepage is missing; refusing to launch Firefox"
             )
 
-        repo_root = Path(__file__).resolve().parents[3]
-        enforcer = repo_root / "windows" / "service-cs" / "PrivacyFoxWfpEnforcer.exe"
+        enforcer = find_wfp_enforcer(Path(__file__).resolve().parents[3])
         if not enforcer.exists():
             raise PrivacyFoxError(f"WFP enforcer missing: {enforcer}. Build windows/service-cs/PrivacyFoxWfpEnforcer.cs with csc.exe.")
 

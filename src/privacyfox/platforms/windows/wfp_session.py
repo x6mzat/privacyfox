@@ -4,6 +4,7 @@ import contextlib
 import os
 import socket
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -36,8 +37,36 @@ def _is_admin() -> bool:
         return False
 
 
+_ENFORCER_NAME = "PrivacyFoxWfpEnforcer.exe"
+
+
 def _enforcer_exe(repo_root: Path) -> Path:
-    return repo_root / "windows" / "service-cs" / "PrivacyFoxWfpEnforcer.exe"
+    return repo_root / "windows" / "service-cs" / _ENFORCER_NAME
+
+
+def find_wfp_enforcer(repo_root: Path | None = None) -> Path:
+    """Locate the WFP enforcer across source checkouts and frozen bundles.
+
+    A PyInstaller one-file GUI extracts its payload to ``sys._MEIPASS``; the
+    enforcer is bundled there and may also be placed beside the executable.
+    An explicit ``PRIVACYFOX_WFP_ENFORCER`` override always wins.
+    """
+    candidates: list[Path] = []
+    override = os.environ.get("PRIVACYFOX_WFP_ENFORCER")
+    if override:
+        candidates.append(Path(override).expanduser())
+    bundle = getattr(sys, "_MEIPASS", None)
+    if bundle:
+        candidates.append(Path(bundle) / _ENFORCER_NAME)
+        candidates.append(Path(bundle) / "windows" / "service-cs" / _ENFORCER_NAME)
+    exe_dir = Path(sys.executable).resolve().parent
+    candidates.append(exe_dir / _ENFORCER_NAME)
+    candidates.append(exe_dir / "windows" / "service-cs" / _ENFORCER_NAME)
+    candidates.append(_enforcer_exe(repo_root or Path(__file__).resolve().parents[4]))
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return candidates[-1]
 
 
 def _collect_allowlist(profile: ExtensionProfile) -> list[str]:
@@ -70,8 +99,7 @@ def run_windows_wfp_session(settings: Settings, profile: ExtensionProfile) -> in
             "Firefox was not found. Install Mozilla Firefox or set PRIVACYFOX_FIREFOX to firefox.exe."
         )
 
-    repo_root = Path(__file__).resolve().parents[4]
-    enforcer = _enforcer_exe(repo_root)
+    enforcer = find_wfp_enforcer()
     if not enforcer.exists():
         raise ProfileError(
             f"WFP enforcer not found: {enforcer}. Build it with csc.exe (see windows/service-cs)."

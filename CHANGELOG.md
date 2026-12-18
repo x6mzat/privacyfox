@@ -5,6 +5,16 @@ All notable changes to this project should be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once releases are tagged.
 
+## [0.1.2] - 2026-12-18
+
+### Added
+- Windows 11 WFP MVP: app-scoped default-block for Firefox with pinned `ip:port` allowlist, temporary pinned-hosts block and temporary Firefox policies, elevated via a small C# enforcer while the GUI stays unprivileged.
+- Branded Windows release binaries: `privacyfox-gui.exe` (PyInstaller one-file, PyQt6) and `PrivacyFoxWfpEnforcer.exe` (C# WFP enforcer), both carrying the repository logo as icon.
+- Enforcer lookup now works from source checkouts, frozen bundles and `PRIVACYFOX_WFP_ENFORCER` override.
+
+### Fixed
+- CI checks on Python 3.11/3.12: Ruff/Mypy clean, GUI smoke test skips when system GL libraries are missing.
+
 ## [Unreleased]
 
 ### Added
