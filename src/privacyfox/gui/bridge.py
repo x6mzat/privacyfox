@@ -320,6 +320,7 @@ class HelperBridge(QObject):
             raise PrivacyFoxError(f"WFP enforcer missing: {enforcer}. Build windows/service-cs/PrivacyFoxWfpEnforcer.cs with csc.exe.")
 
         enforcer_log = paths.runtime / "wfp-enforcer.log"
+        enforcer_status = paths.runtime / "wfp-status.txt"
         hosts_map = resolved.dns_map()
         hosts_arg = ",".join(f"{host}={ip}" for host, ip in hosts_map.items())
         policies_path = paths.policies / "policies.json"
@@ -329,7 +330,7 @@ class HelperBridge(QObject):
             arg_parts.extend(["--hosts", hosts_arg])
         if policies_path.is_file():
             arg_parts.extend(["--policies", str(policies_path)])
-        arg_parts.extend(["--log", str(enforcer_log)])
+        arg_parts.extend(["--log", str(enforcer_log), "--status", str(enforcer_status)])
         # Pass a single argument string. Start-Process -ArgumentList string[]
         # has quoting bugs on PS 5.1 when values contain spaces.
         arg_str = subprocess.list2cmdline(arg_parts)
@@ -376,6 +377,20 @@ class HelperBridge(QObject):
             time.sleep(0.2)
         if not ready:
             raise PrivacyFoxError("Timed out waiting for WFP enforcer READY: " + log_text[-1200:])
+        # Evidence: status file is written by the enforcer after successful filter install.
+        status_ok = False
+        status_text = ""
+        status_deadline = time.time() + 5
+        while time.time() < status_deadline:
+            status_text = self._read_log(enforcer_status)
+            if "state=ready" in status_text.lower():
+                status_ok = True
+                break
+            if "state=error" in status_text.lower():
+                raise PrivacyFoxError("WFP enforcer reported error status: " + status_text[-1200:])
+            time.sleep(0.2)
+        if not status_ok:
+            self.log_message.emit("WFP enforcer READY observed, but status file was not confirmed ready; continuing with caution.", "warning")
 
         env = os.environ.copy()
         env.update({

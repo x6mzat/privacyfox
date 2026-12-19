@@ -84,6 +84,53 @@ def _collect_allowlist(profile: ExtensionProfile) -> list[str]:
     return items
 
 
+def _session_lock_path(settings: Settings) -> Path:
+    return settings.runtime_dir / "windows-session.lock"
+
+
+def _acquire_session_lock(settings: Settings) -> int:
+    lock_path = _session_lock_path(settings)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    # Best-effort stale lock cleanup.
+    if lock_path.exists():
+        try:
+            old_pid = int(lock_path.read_text(encoding="utf-8").strip() or "0")
+        except Exception:
+            old_pid = 0
+        if old_pid > 0:
+            try:
+                r = subprocess.run(
+                    ["tasklist", "/FI", f"PID eq {old_pid}", "/NH"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                if str(old_pid) not in (r.stdout or ""):
+                    lock_path.unlink(missing_ok=True)
+            except Exception:
+                # If we cannot prove it is stale, keep fail-closed.
+                pass
+        elif lock_path.exists():
+            # Corrupt/empty lock: fail closed.
+            pass
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+    try:
+        fd = os.open(str(lock_path), flags)
+    except FileExistsError as exc:
+        raise ProfileError(
+            f"Another privacyFox Windows session lock exists ({lock_path}). Refusing to start overlapping session."
+        ) from exc
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(str(os.getpid()))
+    return 0
+
+
+def _release_session_lock(settings: Settings) -> None:
+    with contextlib.suppress(Exception):
+        _session_lock_path(settings).unlink(missing_ok=True)
+
+
 def run_windows_wfp_session(settings: Settings, profile: ExtensionProfile) -> int:
     if os.name != "nt":
         raise ProfileError("Windows WFP session is only supported on Windows")
@@ -110,56 +157,61 @@ def run_windows_wfp_session(settings: Settings, profile: ExtensionProfile) -> in
     if not allow:
         raise ConfigError("No pinned endpoint IPs/ports available for WFP allowlist; refusing to start.")
 
-    session_id = new_session_id()
-    paths = SessionPaths.from_root(settings.runtime_dir / session_id)
-    persona = select_persona("random")
-    session = SessionProfile(
-        paths=paths,
-        profile=resolved,
-        runner=_NoopRunner(),
-        uid=0,
-        gid=0,
-        verifier_xpi=settings.verifier_xpi if settings.verifier_xpi.exists() else None,
-        verifier_sha256=None,
-        require_verifier=False,
-        require_signature=False,
-        native_host_path=settings.native_host_path,
-        fingerprint_persona="random",
-        persona=persona,
-    )
-    session.prepare(mount=False)
-    _write_windows_homepage(paths)
-    homepage = paths.profile / "homepage.html"
-    if not homepage.is_file():
-        session.cleanup()
-        raise ProfileError("session homepage is missing; refusing to launch Firefox")
-
-    allow_arg = ",".join(allow)
-    hosts_map = resolved.dns_map()
-    hosts_arg = ",".join(f"{host}={ip}" for host, ip in hosts_map.items())
-    policies_path = paths.policies / "policies.json"
-    cmd = [str(enforcer), "--app", str(firefox), "--allow", allow_arg]
-    if hosts_arg:
-        cmd.extend(["--hosts", hosts_arg])
-    if policies_path.is_file():
-        cmd.extend(["--policies", str(policies_path)])
-    else:
-        print("WARNING: policies.json missing; Firefox extensions may not load.", flush=True)
-    print("Starting Windows WFP enforcer (fail-closed for Firefox app).", flush=True)
-    print(f"Allowlist entries: {len(allow)} (DNS/IPv6 blocked by default)", flush=True)
-    print(f"Pinned hosts entries: {len(hosts_map)} (temporary Windows hosts block)", flush=True)
-    print(f"Policies: {policies_path}", flush=True)
-    enforcer_proc = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-
+    _acquire_session_lock(settings)
+    enforcer_proc: subprocess.Popen[str] | None = None
+    session: SessionProfile | None = None
     try:
+        session_id = new_session_id()
+        paths = SessionPaths.from_root(settings.runtime_dir / session_id)
+        persona = select_persona("random")
+        session = SessionProfile(
+            paths=paths,
+            profile=resolved,
+            runner=_NoopRunner(),
+            uid=0,
+            gid=0,
+            verifier_xpi=settings.verifier_xpi if settings.verifier_xpi.exists() else None,
+            verifier_sha256=None,
+            require_verifier=False,
+            require_signature=False,
+            native_host_path=settings.native_host_path,
+            fingerprint_persona="random",
+            persona=persona,
+        )
+        session.prepare(mount=False)
+        _write_windows_homepage(paths)
+        homepage = paths.profile / "homepage.html"
+        if not homepage.is_file():
+            raise ProfileError("session homepage is missing; refusing to launch Firefox")
+
+        allow_arg = ",".join(allow)
+        hosts_map = resolved.dns_map()
+        hosts_arg = ",".join(f"{host}={ip}" for host, ip in hosts_map.items())
+        policies_path = paths.policies / "policies.json"
+        status_path = paths.runtime / "wfp-status.txt"
+        cmd = [str(enforcer), "--app", str(firefox), "--allow", allow_arg]
+        if hosts_arg:
+            cmd.extend(["--hosts", hosts_arg])
+        if policies_path.is_file():
+            cmd.extend(["--policies", str(policies_path)])
+        else:
+            print("WARNING: policies.json missing; Firefox extensions may not load.", flush=True)
+        cmd.extend(["--status", str(status_path)])
+        print("Starting Windows WFP enforcer (fail-closed for Firefox app).", flush=True)
+        print(f"Allowlist entries: {len(allow)} (DNS/IPv6 blocked by default)", flush=True)
+        print(f"Pinned hosts entries: {len(hosts_map)} (temporary Windows hosts block)", flush=True)
+        print(f"Policies: {policies_path}", flush=True)
+        enforcer_proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+
         _wait_for_ready(enforcer_proc, timeout=15.0)
+        _wait_for_status_ready(status_path, timeout=5.0)
         print("WFP enforcement ACTIVE for Firefox executable.", flush=True)
         env = os.environ.copy()
         env.update({
@@ -186,11 +238,36 @@ def run_windows_wfp_session(settings: Settings, profile: ExtensionProfile) -> in
             terminate_firefox_for_profile(paths.profile)
             return 130
     finally:
-        try:
+        if enforcer_proc is not None:
             _stop_enforcer(enforcer_proc)
-        finally:
+        if session is not None:
             with contextlib.suppress(Exception):
                 session.cleanup()
+        _release_session_lock(settings)
+
+
+def _read_text_file(path: Path) -> str:
+    try:
+        if path.exists():
+            return path.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return ""
+    return ""
+
+
+def _wait_for_status_ready(status_path: Path, timeout: float) -> None:
+    deadline = time.time() + timeout
+    last = ""
+    while time.time() < deadline:
+        last = _read_text_file(status_path).lower()
+        if "state=ready" in last:
+            return
+        if "state=error" in last:
+            raise ProfileError("WFP enforcer reported error status: " + last[-1200:])
+        time.sleep(0.2)
+    # Non-fatal: READY line was already observed; status file is supplemental evidence.
+    if last:
+        print("WARNING: enforcer status file not ready: " + last[-400:], flush=True)
 
 
 def _wait_for_ready(proc: subprocess.Popen[str], timeout: float) -> None:

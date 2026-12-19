@@ -195,6 +195,10 @@ class PrivacyFoxWfpEnforcer {
     static bool policiesInstalled = false;
     static readonly object policiesLock = new object();
     static string appPathGlobal = null;
+    static Mutex singleInstanceMutex = null;
+    static string statusPath = null;
+    static readonly object statusLock = new object();
+    static string sessionId = Guid.NewGuid().ToString("n");
 
     const string HostsBegin = "# BEGIN privacyfox-wfp";
     const string HostsEnd = "# END privacyfox-wfp";
@@ -216,6 +220,7 @@ class PrivacyFoxWfpEnforcer {
             else if (args[i] == "--hosts" && i + 1 < args.Length) hosts.AddRange(args[++i].Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
             else if (args[i] == "--policies" && i + 1 < args.Length) policies = Path.GetFullPath(args[++i]);
             else if (args[i] == "--log" && i + 1 < args.Length) logPath = Path.GetFullPath(args[++i]);
+            else if (args[i] == "--status" && i + 1 < args.Length) statusPath = Path.GetFullPath(args[++i]);
         }
 
         StreamWriter logWriter = null;
@@ -231,31 +236,71 @@ class PrivacyFoxWfpEnforcer {
             }
         }
 
-        Console.WriteLine("INFO admin=" + IsAdmin());
+        bool isAdmin = IsAdmin();
+        Console.WriteLine("INFO admin=" + isAdmin);
+        Console.WriteLine("INFO pid=" + Process.GetCurrentProcess().Id);
+        Console.WriteLine("INFO session=" + sessionId);
+        if (!isAdmin) {
+            Console.Error.WriteLine("ADMIN_REQUIRED: run PrivacyFoxWfpEnforcer.exe as Administrator (elevated). Refusing to continue without WFP privileges.");
+            if (logWriter != null) { try { logWriter.Dispose(); } catch { } }
+            return 5;
+        }
         if (string.IsNullOrEmpty(app) || !File.Exists(app)) {
-            Console.Error.WriteLine("Usage: PrivacyFoxWfpEnforcer.exe --app <firefox.exe> --allow ip:port,... [--hosts host=ip,...] [--policies policies.json] [--log path]");
+            Console.Error.WriteLine("Usage: PrivacyFoxWfpEnforcer.exe --app <firefox.exe> --allow ip:port,... [--hosts host=ip,...] [--policies policies.json] [--log path] [--status path]");
             if (logWriter != null) { try { logWriter.Dispose(); } catch { } }
             return 2;
         }
+
+        bool createdNew = false;
+        try {
+            singleInstanceMutex = new Mutex(true, @"Local\PrivacyFox.WfpEnforcer", out createdNew);
+        } catch (Exception ex) {
+            Console.Error.WriteLine("MUTEX_ERROR: " + ex.Message);
+            if (logWriter != null) { try { logWriter.Dispose(); } catch { } }
+            return 1;
+        }
+        if (!createdNew) {
+            Console.Error.WriteLine("ALREADY_RUNNING: another PrivacyFox WFP enforcer instance is active. Refusing to install overlapping filters.");
+            if (logWriter != null) { try { logWriter.Dispose(); } catch { } }
+            return 3;
+        }
+
         appPathGlobal = app;
         Console.CancelKeyPress += (s, e) => { e.Cancel = true; running = false; };
+        WriteStatus("starting", "initializing");
         try {
             string err = Install(app, allow.ToArray(), hosts.ToArray(), policies);
-            if (err != "OK") { Console.Error.WriteLine(err); Console.Out.Flush(); if (logWriter != null) logWriter.Flush(); return 1; }
+            if (err != "OK") {
+                Console.Error.WriteLine(err);
+                WriteStatus("error", err);
+                Console.Out.Flush(); if (logWriter != null) logWriter.Flush();
+                return 1;
+            }
             Console.WriteLine("READY");
             Console.WriteLine("APP=" + app);
             Console.WriteLine("ALLOW=" + string.Join(",", allow.ToArray()));
             Console.WriteLine("HOSTS=" + hosts.Count);
             Console.WriteLine("POLICIES=" + (policies ?? ""));
+            WriteStatus("ready", "WFP filters active for target app");
             Console.Out.Flush();
-            while (running) Thread.Sleep(250);
+            while (running) {
+                Thread.Sleep(250);
+                if (engine == IntPtr.Zero) {
+                    Console.Error.WriteLine("ENGINE_LOST: WFP engine handle is not active");
+                    WriteStatus("error", "WFP engine handle lost");
+                    return 1;
+                }
+            }
+            WriteStatus("stopping", "shutdown requested");
             return 0;
         }
         finally {
             Cleanup();
             Console.WriteLine("CLEANED");
+            WriteStatus("cleaned", "filters removed and temporary state cleaned");
             Console.Out.Flush();
             if (logWriter != null) { try { logWriter.Dispose(); } catch { } }
+            try { if (singleInstanceMutex != null) { singleInstanceMutex.ReleaseMutex(); singleInstanceMutex.Dispose(); } } catch { }
         }
     }
 
@@ -476,6 +521,31 @@ class PrivacyFoxWfpEnforcer {
         }
         catch (Exception ex) {
             return "Failed to install Firefox policies: " + ex.Message;
+        }
+    }
+
+    static void WriteStatus(string state, string message) {
+        try {
+            lock (statusLock) {
+                if (string.IsNullOrEmpty(statusPath)) return;
+                string dir = Path.GetDirectoryName(statusPath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                string tmp = statusPath + ".tmp";
+                var sb = new StringBuilder();
+                sb.AppendLine("state=" + (state ?? ""));
+                sb.AppendLine("message=" + (message ?? ""));
+                sb.AppendLine("pid=" + Process.GetCurrentProcess().Id);
+                sb.AppendLine("session=" + sessionId);
+                sb.AppendLine("app=" + (appPathGlobal ?? ""));
+                sb.AppendLine("timestamp_utc=" + DateTime.UtcNow.ToString("o"));
+                File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(false));
+                try {
+                    if (File.Exists(statusPath)) File.Delete(statusPath);
+                } catch { }
+                File.Move(tmp, statusPath);
+            }
+        } catch (Exception ex) {
+            try { Console.Error.WriteLine("STATUS_WRITE_FAILED: " + ex.Message); } catch { }
         }
     }
 
@@ -714,6 +784,7 @@ class PrivacyFoxWfpEnforcer {
         }
         CleanupHosts();
         CleanupPolicies();
+        WriteStatus("cleaned", "cleanup complete");
     }
 }
 
