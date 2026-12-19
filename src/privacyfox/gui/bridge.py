@@ -75,6 +75,8 @@ class HelperBridge(QObject):
         self._preview_started_at: datetime | None = None
         self._preview_enforcer: _WindowsProcessHandle | None = None
         self._preview_session = None
+        self._preview_job = None
+        self._windows_lock_held = False
 
     # ------------------------------------------------------------------
     # Callbacks from the client's reader thread
@@ -262,167 +264,213 @@ class HelperBridge(QObject):
         if self._preview_proc is not None and self._preview_proc.poll() is None:
             raise PrivacyFoxError("A session is already running")
 
-        self.status_changed.emit(StatusSnapshot(state=SessionState.PREPARING, message="Preparing Windows WFP-enforced session..."))
-        self.log_message.emit("Windows WFP mode: applying app-scoped default-block filters for Firefox. DNS/IPv6 blocked for Firefox; only pinned profile endpoints allowed.", "warning")
+        from privacyfox.platforms.windows.wfp_session import _acquire_session_lock, _release_session_lock
+        _acquire_session_lock(self.settings)
+        self._windows_lock_held = True
+        monitor_started = False
+        enforcer_handle = None
+        proc = None
+        job = None
+        session = None
 
-        catalog = ProfileCatalog.load(self.settings.profile_dirs)
-        profile = catalog.get(profile_slug)
-        firefox = self.settings.firefox_path or find_firefox()
-        if firefox is None:
-            raise PrivacyFoxError("Firefox was not found. Install Mozilla Firefox or set PRIVACYFOX_FIREFOX to firefox.exe.")
+        try:
+            self.status_changed.emit(StatusSnapshot(state=SessionState.PREPARING, message="Preparing Windows WFP-enforced session..."))
+            self.log_message.emit("Windows WFP mode: applying app-scoped default-block filters for Firefox. DNS/IPv6 blocked for Firefox; only pinned profile endpoints allowed.", "warning")
 
-        def _resolve_host(host: str) -> list[str]:
-            infos = socket.getaddrinfo(host, None, family=socket.AF_INET, type=socket.SOCK_STREAM)
-            return [str(info[4][0]) for info in infos]
+            catalog = ProfileCatalog.load(self.settings.profile_dirs)
+            profile = catalog.get(profile_slug)
+            firefox = self.settings.firefox_path or find_firefox()
+            if firefox is None:
+                raise PrivacyFoxError("Firefox was not found. Install Mozilla Firefox or set PRIVACYFOX_FIREFOX to firefox.exe.")
 
-        resolved = resolve_profile(profile, _resolve_host)
-        allow = []
-        seen = set()
-        for ep in resolved.endpoints:
-            for ip in ep.ips:
-                for port in ep.ports:
-                    key = f"{ip}:{port}"
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    allow.append(key)
-        if not allow:
-            raise PrivacyFoxError("No pinned endpoint allowlist entries; refusing to start (fail closed).")
+            def _resolve_host(host: str) -> list[str]:
+                infos = socket.getaddrinfo(host, None, family=socket.AF_INET, type=socket.SOCK_STREAM)
+                return [str(info[4][0]) for info in infos]
 
-        session_id = new_session_id()
-        paths = SessionPaths.from_root(self.settings.runtime_dir / session_id)
-        persona = select_persona("random")
-        session = SessionProfile(
-            paths=paths,
-            profile=resolved,
-            runner=_NoopRunner(),
-            uid=0,
-            gid=0,
-            verifier_xpi=self.settings.verifier_xpi if self.settings.verifier_xpi.exists() else None,
-            verifier_sha256=None,
-            require_verifier=False,
-            require_signature=False,
-            native_host_path=self.settings.native_host_path,
-            fingerprint_persona="random",
-            persona=persona,
-        )
-        session.prepare(mount=False)
-        self._write_windows_homepage(paths)
-        homepage = paths.profile / "homepage.html"
-        if not homepage.is_file():
-            session.cleanup()
-            raise PrivacyFoxError(
-                "session homepage is missing; refusing to launch Firefox"
+            resolved = resolve_profile(profile, _resolve_host)
+            allow = []
+            seen = set()
+            for ep in resolved.endpoints:
+                for ip in ep.ips:
+                    for port in ep.ports:
+                        key = f"{ip}:{port}"
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        allow.append(key)
+            if not allow:
+                raise PrivacyFoxError("No pinned endpoint allowlist entries; refusing to start (fail closed).")
+
+            session_id = new_session_id()
+            paths = SessionPaths.from_root(self.settings.runtime_dir / session_id)
+            persona = select_persona("random")
+            session = SessionProfile(
+                paths=paths,
+                profile=resolved,
+                runner=_NoopRunner(),
+                uid=0,
+                gid=0,
+                verifier_xpi=self.settings.verifier_xpi if self.settings.verifier_xpi.exists() else None,
+                verifier_sha256=None,
+                require_verifier=False,
+                require_signature=False,
+                native_host_path=self.settings.native_host_path,
+                fingerprint_persona="random",
+                persona=persona,
             )
+            session.prepare(mount=False)
+            self._write_windows_homepage(paths)
+            homepage = paths.profile / "homepage.html"
+            if not homepage.is_file():
+                session.cleanup()
+                raise PrivacyFoxError(
+                    "session homepage is missing; refusing to launch Firefox"
+                )
 
-        enforcer = find_wfp_enforcer(Path(__file__).resolve().parents[3])
-        if not enforcer.exists():
-            raise PrivacyFoxError(f"WFP enforcer missing: {enforcer}. Build windows/service-cs/PrivacyFoxWfpEnforcer.cs with csc.exe.")
+            enforcer = find_wfp_enforcer(Path(__file__).resolve().parents[3])
+            if not enforcer.exists():
+                raise PrivacyFoxError(f"WFP enforcer missing: {enforcer}. Build windows/service-cs/PrivacyFoxWfpEnforcer.cs with csc.exe.")
 
-        enforcer_log = paths.runtime / "wfp-enforcer.log"
-        enforcer_status = paths.runtime / "wfp-status.txt"
-        hosts_map = resolved.dns_map()
-        hosts_arg = ",".join(f"{host}={ip}" for host, ip in hosts_map.items())
-        policies_path = paths.policies / "policies.json"
-        # Launch elevated enforcer (UAC prompt if needed). GUI process stays non-elevated.
-        arg_parts = ["--app", str(firefox), "--allow", ",".join(allow)]
-        if hosts_arg:
-            arg_parts.extend(["--hosts", hosts_arg])
-        if policies_path.is_file():
-            arg_parts.extend(["--policies", str(policies_path)])
-        arg_parts.extend(["--log", str(enforcer_log), "--status", str(enforcer_status)])
-        # Pass a single argument string. Start-Process -ArgumentList string[]
-        # has quoting bugs on PS 5.1 when values contain spaces.
-        arg_str = subprocess.list2cmdline(arg_parts)
-        ps_arg_literal = "'" + arg_str.replace("'", "''") + "'"
-        enforcer_path = str(enforcer).replace("'", "''")
-        ps = subprocess.run(
-            [
-                "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-                (
-                    f"$p=Start-Process -FilePath '{enforcer_path}' "
-                    f"-ArgumentList {ps_arg_literal} "
-                    f"-Verb RunAs -PassThru -WindowStyle Hidden; "
-                    "$p.Id"
-                ),
-            ],
-            capture_output=True,
-            text=True,
-        )
-        if ps.returncode != 0:
-            out = (ps.stdout or "") + (ps.stderr or "")
-            raise PrivacyFoxError("Failed to launch elevated WFP enforcer (UAC denied or error): " + out.strip())
-        pid_txt = (ps.stdout or "").strip().splitlines()[-1].strip() if (ps.stdout or "").strip() else ""
-        if not pid_txt.isdigit():
-            out = (ps.stdout or "") + (ps.stderr or "")
-            raise PrivacyFoxError("Could not get WFP enforcer PID: " + out.strip())
-        enforcer_pid = int(pid_txt)
-        self._preview_enforcer = _WindowsProcessHandle(enforcer_pid)
-        self.log_message.emit(f"WFP enforcer started elevated (pid {enforcer_pid}). Waiting for READY...", "info")
+            enforcer_log = paths.runtime / "wfp-enforcer.log"
+            enforcer_status = paths.runtime / "wfp-status.txt"
+            hosts_map = resolved.dns_map()
+            hosts_arg = ",".join(f"{host}={ip}" for host, ip in hosts_map.items())
+            policies_path = paths.policies / "policies.json"
+            # Launch elevated enforcer (UAC prompt if needed). GUI process stays non-elevated.
+            arg_parts = ["--app", str(firefox), "--allow", ",".join(allow)]
+            if hosts_arg:
+                arg_parts.extend(["--hosts", hosts_arg])
+            if policies_path.is_file():
+                arg_parts.extend(["--policies", str(policies_path)])
+            arg_parts.extend(["--log", str(enforcer_log), "--status", str(enforcer_status)])
+            # Pass a single argument string. Start-Process -ArgumentList string[]
+            # has quoting bugs on PS 5.1 when values contain spaces.
+            arg_str = subprocess.list2cmdline(arg_parts)
+            ps_arg_literal = "'" + arg_str.replace("'", "''") + "'"
+            enforcer_path = str(enforcer).replace("'", "''")
+            ps = subprocess.run(
+                [
+                    "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                    (
+                        f"$p=Start-Process -FilePath '{enforcer_path}' "
+                        f"-ArgumentList {ps_arg_literal} "
+                        f"-Verb RunAs -PassThru -WindowStyle Hidden; "
+                        "$p.Id"
+                    ),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            if ps.returncode != 0:
+                out = (ps.stdout or "") + (ps.stderr or "")
+                raise PrivacyFoxError("Failed to launch elevated WFP enforcer (UAC denied or error): " + out.strip())
+            pid_txt = (ps.stdout or "").strip().splitlines()[-1].strip() if (ps.stdout or "").strip() else ""
+            if not pid_txt.isdigit():
+                out = (ps.stdout or "") + (ps.stderr or "")
+                raise PrivacyFoxError("Could not get WFP enforcer PID: " + out.strip())
+            enforcer_pid = int(pid_txt)
+            self._preview_enforcer = _WindowsProcessHandle(enforcer_pid)
+            enforcer_handle = self._preview_enforcer
+            self.log_message.emit(f"WFP enforcer started elevated (pid {enforcer_pid}). Waiting for READY...", "info")
 
-        ready = False
-        deadline = time.time() + 20
-        log_text = ""
-        while time.time() < deadline:
-            if self._preview_enforcer.poll() is not None:
+            ready = False
+            deadline = time.time() + 20
+            log_text = ""
+            while time.time() < deadline:
+                if self._preview_enforcer.poll() is not None:
+                    log_text = self._read_log(enforcer_log)
+                    raise PrivacyFoxError("WFP enforcer exited before READY: " + log_text[-1200:])
                 log_text = self._read_log(enforcer_log)
-                raise PrivacyFoxError("WFP enforcer exited before READY: " + log_text[-1200:])
-            log_text = self._read_log(enforcer_log)
-            if "READY" in log_text:
-                ready = True
-                break
-            low = log_text.lower()
-            if "failed" in low or "0x00000005" in low or "usage:" in low:
-                raise PrivacyFoxError("WFP enforcer failed: " + log_text[-1200:])
-            time.sleep(0.2)
-        if not ready:
-            raise PrivacyFoxError("Timed out waiting for WFP enforcer READY: " + log_text[-1200:])
-        # Evidence: status file is written by the enforcer after successful filter install.
-        status_ok = False
-        status_text = ""
-        status_deadline = time.time() + 5
-        while time.time() < status_deadline:
-            status_text = self._read_log(enforcer_status)
-            if "state=ready" in status_text.lower():
-                status_ok = True
-                break
-            if "state=error" in status_text.lower():
-                raise PrivacyFoxError("WFP enforcer reported error status: " + status_text[-1200:])
-            time.sleep(0.2)
-        if not status_ok:
-            self.log_message.emit("WFP enforcer READY observed, but status file was not confirmed ready; continuing with caution.", "warning")
+                if "READY" in log_text:
+                    ready = True
+                    break
+                low = log_text.lower()
+                if "failed" in low or "0x00000005" in low or "usage:" in low:
+                    raise PrivacyFoxError("WFP enforcer failed: " + log_text[-1200:])
+                time.sleep(0.2)
+            if not ready:
+                raise PrivacyFoxError("Timed out waiting for WFP enforcer READY: " + log_text[-1200:])
+            # Evidence: status file is written by the enforcer after successful filter install.
+            status_ok = False
+            status_text = ""
+            status_deadline = time.time() + 5
+            while time.time() < status_deadline:
+                status_text = self._read_log(enforcer_status)
+                if "state=ready" in status_text.lower():
+                    status_ok = True
+                    break
+                if "state=error" in status_text.lower():
+                    raise PrivacyFoxError("WFP enforcer reported error status: " + status_text[-1200:])
+                time.sleep(0.2)
+            if not status_ok:
+                self.log_message.emit("WFP enforcer READY observed, but status file was not confirmed ready; continuing with caution.", "warning")
 
-        env = os.environ.copy()
-        env.update({
-            "HOME": str(paths.home),
-            "XDG_CACHE_HOME": str(paths.cache),
-            "XDG_CONFIG_HOME": str(paths.home / ".config"),
-            "XDG_DATA_HOME": str(paths.home / ".local" / "share"),
-            "TMPDIR": str(paths.tmp),
-            "MOZ_CRASHREPORTER_DISABLE": "1",
-        })
-        args = firefox_launch_args(firefox, paths.profile, homepage.as_uri())
-        proc = subprocess.Popen(args, env=env)
-        self._preview_proc = proc
-        self._preview_profile = resolved
-        self._preview_profile_path = paths.profile
-        self._preview_started_at = datetime.now(UTC)
-        self._preview_session = session
-        self.status_changed.emit(
-            StatusSnapshot(
-                state=SessionState.CONNECTING,
-                message="Windows WFP enforcement ACTIVE (Firefox app default-block; DNS/IPv6 blocked; pinned allowlist only).",
-                profile_slug=resolved.slug,
-                profile_name=resolved.name,
-                started_at=self._preview_started_at,
+            env = os.environ.copy()
+            env.update({
+                "HOME": str(paths.home),
+                "XDG_CACHE_HOME": str(paths.cache),
+                "XDG_CONFIG_HOME": str(paths.home / ".config"),
+                "XDG_DATA_HOME": str(paths.home / ".local" / "share"),
+                "TMPDIR": str(paths.tmp),
+                "MOZ_CRASHREPORTER_DISABLE": "1",
+            })
+            args = firefox_launch_args(firefox, paths.profile, homepage.as_uri())
+            job = None
+            try:
+                from privacyfox.platforms.windows.job_object import create_kill_on_close_job, assign_pid
+                job = create_kill_on_close_job("PrivacyFoxFirefoxSessionGUI")
+            except Exception:
+                job = None
+            proc = subprocess.Popen(args, env=env)
+            if job is not None:
+                with contextlib.suppress(Exception):
+                    from privacyfox.platforms.windows.job_object import assign_pid as _assign_pid
+                    _assign_pid(job, proc.pid)
+            self._preview_proc = proc
+            self._preview_profile = resolved
+            self._preview_profile_path = paths.profile
+            self._preview_started_at = datetime.now(UTC)
+            self._preview_session = session
+            self._preview_job = job
+            self.status_changed.emit(
+                StatusSnapshot(
+                    state=SessionState.CONNECTING,
+                    message="Windows WFP enforcement ACTIVE (Firefox app default-block; DNS/IPv6 blocked; pinned allowlist only). Not exit-IP verified.",
+                    profile_slug=resolved.slug,
+                    profile_name=resolved.name,
+                    started_at=self._preview_started_at,
+                )
             )
-        )
-        self._spawn(
-            lambda: self._monitor_windows_preview(
-                proc, session, self._preview_enforcer, paths.profile
-            ),
-            "pf-win-wfp-monitor",
-        )
+            self._spawn(
+                lambda: self._monitor_windows_preview(
+                    proc, session, self._preview_enforcer, paths.profile, job
+                ),
+                "pf-win-wfp-monitor",
+            )
+            monitor_started = True
+        finally:
+            if not monitor_started:
+                # Fail closed: never leave enforcer/lock behind on partial start.
+                with contextlib.suppress(Exception):
+                    if proc is not None and proc.poll() is None:
+                        proc.terminate()
+                        proc.wait(timeout=5)
+                with contextlib.suppress(Exception):
+                    if job is not None and hasattr(job, "terminate"):
+                        job.terminate(1)  # type: ignore[attr-defined]
+                with contextlib.suppress(Exception):
+                    if enforcer_handle is not None and enforcer_handle.poll() is None:
+                        enforcer_handle.terminate()
+                with contextlib.suppress(Exception):
+                    if session is not None:
+                        session.cleanup()
+                with contextlib.suppress(Exception):
+                    if job is not None and hasattr(job, "close"):
+                        job.close()  # type: ignore[attr-defined]
+                if getattr(self, "_windows_lock_held", False):
+                    with contextlib.suppress(Exception):
+                        _release_session_lock(self.settings)
+                    self._windows_lock_held = False
 
     def _read_log(self, path) -> str:
         try:
@@ -454,7 +502,7 @@ class HelperBridge(QObject):
         except Exception:
             pass
 
-    def _monitor_windows_preview(self, proc, session, enforcer=None, profile_dir=None) -> None:
+    def _monitor_windows_preview(self, proc, session, enforcer=None, profile_dir=None, job=None) -> None:
         # Fail closed: if the enforcer exits while Firefox is still running,
         # WFP filters are gone (dynamic session). Terminate Firefox and report
         # ERROR instead of leaving an unprotected browser running.
@@ -468,6 +516,9 @@ class HelperBridge(QObject):
                     "WFP enforcer exited unexpectedly; terminating Firefox (fail closed).",
                     "error",
                 )
+                with contextlib.suppress(Exception):
+                    if job is not None and hasattr(job, "terminate"):
+                        job.terminate(1)  # type: ignore[attr-defined]
                 try:
                     if profile_dir is not None:
                         terminate_firefox_for_profile(profile_dir)
@@ -480,7 +531,8 @@ class HelperBridge(QObject):
                     with contextlib.suppress(Exception):
                         proc.wait(timeout=2)
                 break
-            time.sleep(0.5)
+            import time as _time
+            _time.sleep(0.5)
 
         # Ensure the launcher/profile process tree has fully exited before cleanup.
         try:
@@ -492,6 +544,10 @@ class HelperBridge(QObject):
             if self._preview_proc is proc:
                 self._preview_proc = None
             self._preview_profile_path = None
+        if job is not None:
+            with contextlib.suppress(Exception):
+                if hasattr(job, "terminate"):
+                    job.terminate(1)  # type: ignore[attr-defined]
         if enforcer is not None and enforcer.poll() is None:
             try:
                 enforcer.terminate()
@@ -503,6 +559,14 @@ class HelperBridge(QObject):
             session.cleanup()
         except Exception as exc:
             self.log_message.emit(f"Cleanup warning: {exc}", "warning")
+        with contextlib.suppress(Exception):
+            if job is not None and hasattr(job, "close"):
+                job.close()  # type: ignore[attr-defined]
+        if getattr(self, "_windows_lock_held", False):
+            with contextlib.suppress(Exception):
+                from privacyfox.platforms.windows.wfp_session import _release_session_lock
+                _release_session_lock(self.settings)
+            self._windows_lock_held = False
 
         if enforcer_dead:
             self.status_changed.emit(
@@ -596,5 +660,5 @@ class _WindowsProcessHandle:
         while self.poll() is None:
             if deadline and datetime.now().timestamp() > deadline:
                 break
-            import time
-            time.sleep(0.2)
+            import time as _time
+            _time.sleep(0.2)

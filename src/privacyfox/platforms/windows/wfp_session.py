@@ -224,9 +224,21 @@ def run_windows_wfp_session(settings: Settings, profile: ExtensionProfile) -> in
         })
         args = firefox_launch_args(firefox, paths.profile, homepage.as_uri())
         print(f"Starting Firefox profile (WFP-enforced): {paths.profile}", flush=True)
+        job = None
+        try:
+            from privacyfox.platforms.windows.job_object import create_kill_on_close_job, assign_pid
+            job = create_kill_on_close_job("PrivacyFoxFirefoxSession")
+        except Exception:
+            job = None
         ff = subprocess.Popen(args, env=env)
         try:
-            return _wait_firefox_with_enforcer_guard(ff, enforcer_proc, paths.profile)
+            if job is not None:
+                try:
+                    from privacyfox.platforms.windows.job_object import assign_pid
+                    assign_pid(job, ff.pid)
+                except Exception:
+                    pass
+            return _wait_firefox_with_enforcer_guard(ff, enforcer_proc, paths.profile, job=job)
         except KeyboardInterrupt:
             ff.terminate()
             try:
@@ -237,6 +249,10 @@ def run_windows_wfp_session(settings: Settings, profile: ExtensionProfile) -> in
             # leave an unprotected Firefox running.
             terminate_firefox_for_profile(paths.profile)
             return 130
+        finally:
+            if job is not None:
+                with contextlib.suppress(Exception):
+                    job.close()
     finally:
         if enforcer_proc is not None:
             _stop_enforcer(enforcer_proc)
@@ -308,6 +324,8 @@ def _wait_firefox_with_enforcer_guard(
     ff: subprocess.Popen[str],
     enforcer: subprocess.Popen[str],
     profile: Path,
+    *,
+    job: object | None = None,
 ) -> int:
     """Wait for Firefox, but fail closed if the enforcer dies first.
 
@@ -328,6 +346,9 @@ def _wait_firefox_with_enforcer_guard(
                 "ERROR: WFP enforcer exited unexpectedly while Firefox was running; terminating Firefox (fail closed).",
                 flush=True,
             )
+            with contextlib.suppress(Exception):
+                if job is not None and hasattr(job, "terminate"):
+                    job.terminate(1)  # type: ignore[attr-defined]
             with contextlib.suppress(Exception):
                 terminate_firefox_for_profile(profile)
             with contextlib.suppress(Exception):

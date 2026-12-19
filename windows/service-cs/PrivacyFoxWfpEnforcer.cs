@@ -183,6 +183,12 @@ class PrivacyFoxWfpEnforcer {
     static extern void FwpmFreeMemory0(ref IntPtr p);
     [DllImport("fwpuclnt.dll", CharSet = CharSet.Unicode)]
     static extern uint FwpmFilterAdd0(IntPtr engineHandle, ref FWPM_FILTER0 filter, IntPtr sd, out ulong id);
+    [DllImport("fwpuclnt.dll")]
+    static extern uint FwpmTransactionBegin0(IntPtr engineHandle, uint flags);
+    [DllImport("fwpuclnt.dll")]
+    static extern uint FwpmTransactionCommit0(IntPtr engineHandle);
+    [DllImport("fwpuclnt.dll")]
+    static extern uint FwpmTransactionAbort0(IntPtr engineHandle);
 
     static IntPtr engine = IntPtr.Zero;
     static IntPtr appIdBlobPtr = IntPtr.Zero;
@@ -332,31 +338,46 @@ class PrivacyFoxWfpEnforcer {
         r = FwpmGetAppIdFromFileName0(appPath, out appIdBlobPtr);
         if (r != 0) return "FwpmGetAppIdFromFileName0 failed: 0x" + r.ToString("x8");
 
-        string e;
-        // Allow localhost for Firefox internal IPC (narrow: 127.0.0.1 / ::1 only).
-        e = AddFilter(FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWP_ACTION_PERMIT, "127.0.0.1", 0, false, "allow loopback v4 127.0.0.1", 0x3000);
-        if (e != null) return e;
-        e = AddFilterV6Loopback(FWP_ACTION_PERMIT, "allow loopback v6 ::1", 0x3000);
-        if (e != null) return e;
-
-        foreach (var item in allow) {
-            var s = (item ?? "").Trim();
-            if (s.Length == 0) continue;
-            int idx = s.LastIndexOf(':');
-            if (idx <= 0) continue;
-            string ip = s.Substring(0, idx).Trim();
-            ushort port = ushort.Parse(s.Substring(idx + 1).Trim());
-            e = AddFilter(FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWP_ACTION_PERMIT, ip, port, false, "allow " + ip + ":" + port, 0x2000);
+        // Install filters atomically so we never leave a partial allow/block policy.
+        r = FwpmTransactionBegin0(engine, 0);
+        if (r != 0) return "FwpmTransactionBegin0 failed: 0x" + r.ToString("x8");
+        bool committed = false;
+        try {
+            string e;
+            // Allow localhost for Firefox internal IPC (narrow: 127.0.0.1 / ::1 only).
+            e = AddFilter(FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWP_ACTION_PERMIT, "127.0.0.1", 0, false, "allow loopback v4 127.0.0.1", 0x3000);
             if (e != null) return e;
+            e = AddFilterV6Loopback(FWP_ACTION_PERMIT, "allow loopback v6 ::1", 0x3000);
+            if (e != null) return e;
+
+            foreach (var item in allow) {
+                var s = (item ?? "").Trim();
+                if (s.Length == 0) continue;
+                int idx = s.LastIndexOf(':');
+                if (idx <= 0) continue;
+                string ip = s.Substring(0, idx).Trim();
+                ushort port;
+                if (!ushort.TryParse(s.Substring(idx + 1).Trim(), out port)) return "Invalid allowlist entry: " + s;
+                if (!IsIpv4(ip)) return "Invalid allowlist IPv4: " + s;
+                e = AddFilter(FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWP_ACTION_PERMIT, ip, port, false, "allow " + ip + ":" + port, 0x2000);
+                if (e != null) return e;
+            }
+
+            // Default block for this app (DNS included because no DNS endpoint is allowlisted)
+            e = AddFilter(FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWP_ACTION_BLOCK, null, 0, false, "block v4 app", 0x1000);
+            if (e != null) return e;
+            e = AddFilter(FWPM_LAYER_ALE_AUTH_CONNECT_V6, FWP_ACTION_BLOCK, null, 0, false, "block v6 app", 0x1000);
+            if (e != null) return e;
+
+            r = FwpmTransactionCommit0(engine);
+            if (r != 0) return "FwpmTransactionCommit0 failed: 0x" + r.ToString("x8");
+            committed = true;
+            return "OK";
+        } finally {
+            if (!committed) {
+                try { FwpmTransactionAbort0(engine); } catch { }
+            }
         }
-
-        // Default block for this app (DNS included because no DNS endpoint is allowlisted)
-        e = AddFilter(FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWP_ACTION_BLOCK, null, 0, false, "block v4 app", 0x1000);
-        if (e != null) return e;
-        e = AddFilter(FWPM_LAYER_ALE_AUTH_CONNECT_V6, FWP_ACTION_BLOCK, null, 0, false, "block v6 app", 0x1000);
-        if (e != null) return e;
-
-        return "OK";
     }
 
     static string InstallHosts(string[] entries) {

@@ -5,9 +5,9 @@ This directory contains the Windows 11 native enforcement prototype.
 ## Status (honest)
 
 - **Platform target:** Windows 11 x64 only.
-- **Current model:** app-scoped Windows Filtering Platform (WFP) enforcement for a selected `firefox.exe`.
+- **Current model:** app-scoped Windows Filtering Platform (WFP) enforcement for a selected `firefox.exe` (Windows-native best available equivalent in this codebase).
 - **Not equivalent to Linux:** Linux uses a dedicated network namespace + nftables + veth + ephemeral mount sandbox. Windows currently does **not** have netns-equivalent isolation.
-- **Protection claim:** no "protected/verified" claim. There is no exit-IP leak verification yet.
+- **Protection claim:** no "protected/verified" claim. There is no exit-IP leak verification yet. The app reports/behaves fail-closed for session liveness (enforcer crash => Firefox terminated), but WFP policy itself is dynamic-session based.
 
 ## Components
 
@@ -98,9 +98,9 @@ Run in an isolated Windows 11 VM with snapshots. Do not run destructive firewall
 ## Known gaps / next engineering steps
 
 - Move enforcement to a Windows service (SCM) with authenticated named-pipe IPC and strict ACLs.
-- Replace dynamic-only session model with explicit lifecycle + recovery/persistence strategy.
-- Add exit-IP/tunnel verification channel for Windows.
-- Add Job Object tracking / process-tree constraints where safe.
+- Replace dynamic-only session model with explicit lifecycle + recovery/persistence strategy (service-owned, reboot/crash resilient).
+- Add exit-IP/tunnel verification channel for Windows (only then can UI claim "Protected").
+- Extend process tracking beyond launcher PID to all Firefox profile processes (Job Object assignment by discovered PIDs / service-side tracking).
 - Add AppContainer/LowBox evaluation (compatibility risk with Firefox).
 - Add Windows-specific integration tests (admin VM) and CI smoke checks.
 - Add signed binaries/update strategy and installer hardening.
