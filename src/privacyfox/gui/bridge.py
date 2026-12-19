@@ -264,7 +264,10 @@ class HelperBridge(QObject):
         if self._preview_proc is not None and self._preview_proc.poll() is None:
             raise PrivacyFoxError("A session is already running")
 
-        from privacyfox.platforms.windows.wfp_session import _acquire_session_lock, _release_session_lock
+        from privacyfox.platforms.windows.wfp_session import (
+            _acquire_session_lock,
+            _release_session_lock,
+        )
         _acquire_session_lock(self.settings)
         self._windows_lock_held = True
         monitor_started = False
@@ -417,7 +420,9 @@ class HelperBridge(QObject):
             args = firefox_launch_args(firefox, paths.profile, homepage.as_uri())
             job = None
             try:
-                from privacyfox.platforms.windows.job_object import create_kill_on_close_job, assign_pid
+                from privacyfox.platforms.windows.job_object import (
+                    create_kill_on_close_job,
+                )
                 job = create_kill_on_close_job("PrivacyFoxFirefoxSessionGUI")
             except Exception:
                 job = None
@@ -535,10 +540,8 @@ class HelperBridge(QObject):
             _time.sleep(0.5)
 
         # Ensure the launcher/profile process tree has fully exited before cleanup.
-        try:
+        with contextlib.suppress(Exception):
             wait_for_firefox_exit(proc, profile_dir or "")
-        except Exception:
-            pass
 
         with self._state_lock:
             if self._preview_proc is proc:

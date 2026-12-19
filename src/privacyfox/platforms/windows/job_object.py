@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import contextlib
 import sys
 from dataclasses import dataclass
-from typing import Any
 
 # Best-effort Windows Job Object wrapper. Used to ensure the Firefox process
 # tree is terminated when privacyFox stops a session (fail-closed cleanup).
@@ -19,10 +19,10 @@ if sys.platform == "win32":
     BOOL = wintypes.BOOL
     LPVOID = wintypes.LPVOID
 
-    JobObjectExtendedLimitInformation = 9
+    JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 
-    class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+    class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):  # noqa: N801
         _fields_ = [
             ("PerProcessUserTimeLimit", ctypes.c_longlong),
             ("PerJobUserTimeLimit", ctypes.c_longlong),
@@ -35,12 +35,12 @@ if sys.platform == "win32":
             ("SchedulingClass", DWORD),
         ]
 
-    class IO_COUNTERS(ctypes.Structure):
+    class IO_COUNTERS(ctypes.Structure):  # noqa: N801
         _fields_ = [(n, ctypes.c_ulonglong) for n in (
             "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
             "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
 
-    class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+    class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):  # noqa: N801
         _fields_ = [
             ("BasicLimitInformation", JOBOBJECT_BASIC_LIMIT_INFORMATION),
             ("IoInfo", IO_COUNTERS),
@@ -77,10 +77,8 @@ class JobObject:
         if sys.platform != "win32" or not self.handle:
             self.handle = None
             return
-        try:
+        with contextlib.suppress(Exception):
             kernel32.CloseHandle(self.handle)  # type: ignore[name-defined]
-        except Exception:
-            pass
         self.handle = None
 
     def terminate(self, exit_code: int = 1) -> bool:
@@ -103,7 +101,7 @@ def create_kill_on_close_job(name: str = "") -> JobObject | None:
         info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE  # type: ignore[name-defined]
         ok = kernel32.SetInformationJobObject(  # type: ignore[name-defined]
             handle,
-            JobObjectExtendedLimitInformation,  # type: ignore[name-defined]
+            JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,  # type: ignore[name-defined]
             ctypes.byref(info),
             ctypes.sizeof(info),
         )
@@ -127,7 +125,5 @@ def assign_pid(job: JobObject | None, pid: int) -> bool:
     except Exception:
         return False
     finally:
-        try:
+        with contextlib.suppress(Exception):
             kernel32.CloseHandle(proc)  # type: ignore[name-defined]
-        except Exception:
-            pass

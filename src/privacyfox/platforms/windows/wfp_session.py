@@ -226,18 +226,19 @@ def run_windows_wfp_session(settings: Settings, profile: ExtensionProfile) -> in
         print(f"Starting Firefox profile (WFP-enforced): {paths.profile}", flush=True)
         job = None
         try:
-            from privacyfox.platforms.windows.job_object import create_kill_on_close_job, assign_pid
+            from privacyfox.platforms.windows.job_object import (
+                assign_pid,
+                create_kill_on_close_job,
+            )
             job = create_kill_on_close_job("PrivacyFoxFirefoxSession")
         except Exception:
             job = None
+            assign_pid = None  # type: ignore[assignment]
         ff = subprocess.Popen(args, env=env)
         try:
-            if job is not None:
-                try:
-                    from privacyfox.platforms.windows.job_object import assign_pid
+            if job is not None and assign_pid is not None:
+                with contextlib.suppress(Exception):
                     assign_pid(job, ff.pid)
-                except Exception:
-                    pass
             return _wait_firefox_with_enforcer_guard(ff, enforcer_proc, paths.profile, job=job)
         except KeyboardInterrupt:
             ff.terminate()
