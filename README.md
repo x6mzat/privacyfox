@@ -4,22 +4,25 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Releases](https://img.shields.io/github/v/release/x6mzat/privacyfox?include_prereleases&display_name=tag&sort=semver)](https://github.com/x6mzat/privacyfox/releases)
 
-privacyFox is a **privacy-focused Firefox launcher for Linux** (Arch-first) that runs Firefox inside a **dedicated network namespace** with a **default-drop kill switch**. It is built for people who want a practical, transparent “browser VPN” workflow with strong local isolation, ephemeral profiles, and honest security boundaries.
+privacyFox is a **privacy-focused Firefox launcher** with a **fail-closed** network model.
 
-> **Important:** privacyFox is **not a system VPN**. It routes and constrains the launched Firefox session through an extension-based VPN/proxy workflow inside an isolated netns. Other apps on your system are not protected by it.
+- **Linux (primary, strongest isolation):** runs Firefox inside a dedicated network namespace (`netns`) with default-drop `nftables` rules, DNS/IPv6 leak controls, and ephemeral profile handling.
+- **Windows 11 (experimental, native):** app-scoped Windows Filtering Platform (WFP) enforcement for `firefox.exe` (default-block + pinned endpoint allowlist). This is **not** Linux netns-equivalent and currently has **no exit-IP/tunnel verification**.
 
-> **1VPN free-proxy warning:** the bundled 1VPN profile uses free “HTTPS proxy” endpoints that terminate TLS with their own certificate. While 1VPN is connected, Firefox rejects HTTPS sites with `SSL_ERROR_BAD_CERT_DOMAIN` — e.g. `www.youtube.com` gets a certificate valid only for `free-amsterdam-https-4-1.cloudwidecdn.com`. HSTS sites do not allow exceptions: **do not add one**, that would accept a man-in-the-middle. This profile is for leak testing, not real browsing. Use a system VPN (WireGuard/OpenVPN) or a local SOCKS proxy when real HTTPS sites must load.
+> **Important:** privacyFox is **not a system VPN**. It only constrains the launched Firefox session (Linux netns or Windows app-scoped WFP). Other apps are not protected.
+
+> **1VPN free-proxy warning:** the bundled 1VPN profile uses free "HTTPS proxy" endpoints that terminate TLS with provider-controlled certificates. While 1VPN is connected, some HTTPS sites may fail with certificate errors (for example `SSL_ERROR_BAD_CERT_DOMAIN`). HSTS sites do not allow exceptions: **do not add one**; that would accept a man-in-the-middle. This profile is for leak testing, not real browsing. Use a system VPN (WireGuard/OpenVPN) or a local SOCKS proxy for real browsing.
 
 ---
 
 ## Why privacyFox?
 
-Most “browser VPN” setups fail in messy ways: DNS leaks, IPv6 leaks, proxy bypasses, persistent browser state, or silent tunnel failures. privacyFox treats those as engineering problems:
+Most "browser VPN" setups fail in messy ways: DNS leaks, IPv6 leaks, proxy bypasses, persistent browser state, or silent tunnel failures. privacyFox treats those as engineering problems:
 
 - **Fail closed**: if the tunnel is not verified, the session is not trusted.
 - **Ephemeral by default**: profile lives in tmpfs and is torn down after use.
 - **Inspectable**: plain Python, nftables rules, YAML profiles, tests, docs.
-- **Honest**: clear threat model and limitations — no magic anonymity claims.
+- **Honest**: clear threat model and limitations - no magic anonymity claims.
 
 ---
 
@@ -35,7 +38,7 @@ Most “browser VPN” setups fail in messy ways: DNS leaks, IPv6 leaks, proxy b
 - **Fail-closed verification**: session becomes protected only after exit IP differs from real IP.
 
 ### Browser Privacy & Fingerprinting
-- **Ephemeral tmpfs profile** (noswap) — no persistent history/cache/session restore on disk.
+- **Ephemeral tmpfs profile** (noswap) - no persistent history/cache/session restore on disk.
 - **Hardened Firefox preferences/policies**: telemetry, safe browsing remote features, disk cache, history, and other leaky defaults disabled where appropriate.
 - **Fingerprint persona selector** in GUI:
   - `Random (Firefox)` (coherent, recommended)
@@ -67,11 +70,8 @@ Most “browser VPN” setups fail in messy ways: DNS leaks, IPv6 leaks, proxy b
 
 ### Security Model
 - **Root only for privileged network/setup tasks** via `pkexec`/polkit helper.
-- **Firefox runs inside a bubblewrap filesystem sandbox by default**: private
-  `/tmp`, read-only system directories, no real `$HOME`, user/PID namespaces,
-  dropped host capabilities and `no_new_privs`.
-- **Only the display socket you need is passed through** (one X11 or Wayland
-  socket), plus an Xauthority file bind-mounted at a sandbox path when required.
+- **Firefox runs inside a bubblewrap filesystem sandbox by default**: private `/tmp`, read-only system directories, no real `$HOME`, user/PID namespaces, dropped host capabilities and `no_new_privs`.
+- **Only the display socket you need is passed through** (one X11 or Wayland socket), plus an Xauthority file bind-mounted at a sandbox path when required.
 - **Firefox runs unprivileged** as the desktop user.
 - **No credentials persisted** by privacyFox.
 - **In-memory logging** by default; diagnostics can be copied manually.
@@ -81,7 +81,7 @@ Most “browser VPN” setups fail in messy ways: DNS leaks, IPv6 leaks, proxy b
 ## Quick Start (from source)
 
 The secure default requires the signed verifier extension and native host, and
-verification stays on. `privacyfox doctor` must show no `✗` failures before you
+verification stays on. `privacyfox doctor` must show no `[FAIL]` failures before you
 start a real session.
 
 ```bash
@@ -115,7 +115,7 @@ PRIVACYFOX_VERIFIER_XPI=/usr/local/share/privacyfox/xpi/verifier.xpi \
 .venv/bin/privacyfox gui
 ```
 
-### Development / lab only — not for sensitive browsing
+### Development / lab only - not for sensitive browsing
 
 > **Warning:** the commands below disable exit-address verification. The state
 > can become `Protected` without proof that traffic is leaving through the
@@ -127,6 +127,27 @@ PRIVACYFOX_VERIFIER_XPI=/usr/local/share/privacyfox/xpi/verifier.xpi \
 export PRIVACYFOX_REQUIRE_VERIFICATION=0
 .venv/bin/privacyfox gui
 ```
+
+### Windows 11 (experimental, native WFP)
+
+For source/dev runs, build the enforcer and run the app (GUI requests UAC for the enforcer when starting a Windows WFP session):
+
+```powershell
+C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:exe /out:windows\service-cs\PrivacyFoxWfpEnforcer.exe windows\service-cs\PrivacyFoxWfpEnforcer.cs
+python -m privacyfox gui
+```
+
+CLI (from an elevated PowerShell):
+
+```powershell
+python -m privacyfox start <profile-slug>
+```
+
+Notes:
+- App-scoped enforcement for the selected `firefox.exe` only.
+- No Linux netns equivalent, no exit-IP verification, no "Protected/verified" claim.
+- Session is fail-closed on enforcer exit (Firefox is terminated), but enforcement is still dynamic-session/WFP based.
+- See [`windows/README.md`](windows/README.md) for the full status and validation checklist.
 
 ---
 
@@ -141,8 +162,9 @@ export PRIVACYFOX_REQUIRE_VERIFICATION=0
 
 ### Platform support
 
-- **Arch Linux (primary):** development and packaging target. Packaging files live in `packaging/`.
+- **Linux / Arch Linux (primary):** development and packaging target. Packaging files live in `packaging/`.
 - **Debian / Ubuntu / Fedora:** expected to work with equivalent packages, but currently **untested** by this repository's CI/manual release checklist. You may need to adjust package names, polkit paths, Firefox policy directories, and kernel/sysctl defaults. Run `privacyfox doctor` and treat failures as blockers.
+- **Windows 11 x64 (experimental):** native WFP app-scoped enforcement prototype (`windows/`). Requires Administrator/UAC for the enforcer. No netns-equivalent isolation, no exit-IP/tunnel verification, and no service-managed persistent enforcement yet. See [`windows/README.md`](windows/README.md).
 
 Check everything with:
 
@@ -188,7 +210,7 @@ Prebuilt releases are published on the [GitHub Releases page](https://github.com
 ebbde33f7512dfbb1a4f567d14f13ff2def93d3f30123606f854b94f2c5f9c97  PrivacyFoxWfpEnforcer.exe
 ```
 
-> Note: the Windows WFP build is an app-scoped MVP and is **not** equivalent to the Linux netns isolation. It blocks DNS/IPv6 for Firefox and only allows pinned profile endpoints. For full isolation, use the Linux source install described below.
+> Note: the Windows WFP build is an app-scoped MVP and is **not** equivalent to Linux netns isolation. It blocks DNS/IPv6 for the Firefox app and allows only pinned profile endpoints. If the enforcer dies, the Python CLI/GUI terminates Firefox (fail-closed session behavior), but this is not a service-managed crash-resilient enforcement plane and there is no exit-IP/tunnel verification. For full isolation, use Linux.
 
 ### Installing from a release
 
@@ -266,9 +288,9 @@ privacyfox gui                    # launch GUI
 ```
 
 Useful flags:
-- `--no-pkexec` — start helper directly (development only; you must handle privileges)
-- `--python-helper` — run helper as Python module (dev)
-- `privacyfox start <slug> --timeout 60` — stop waiting after N seconds (0 = forever)
+- `--no-pkexec` - start helper directly (development only; you must handle privileges)
+- `--python-helper` - run helper as Python module (dev)
+- `privacyfox start <slug> --timeout 60` - stop waiting after N seconds (0 = forever)
 
 Example:
 
@@ -284,7 +306,7 @@ privacyfox start 1vpn
 privacyFox includes a **Fingerprint persona** selector in the GUI.
 
 ### User-friendly view
-Pick how you want the browser to “look” to websites:
+Pick how you want the browser to "look" to websites:
 - **Random (Firefox)**: best balance. Picks a coherent Firefox Linux/Windows/macOS identity per session.
 - **Specific persona**: choose a browser/OS combination.
 
@@ -421,7 +443,7 @@ print(describe(inspect_xpi(Path("my-vpn.xpi"))))
 PY
 ```
 
-When a vendor updates the XPI, the digest changes — **session should fail closed** until you review and re-pin. That’s intentional.
+When a vendor updates the XPI, the digest changes - **session should fail closed** until you review and re-pin. That's intentional.
 
 See also: [`docs/extension-profiles.md`](docs/extension-profiles.md)
 
@@ -430,23 +452,22 @@ See also: [`docs/extension-profiles.md`](docs/extension-profiles.md)
 ## How It Works (Architecture)
 
 ```text
-┌──────────────────────────────────────────────────────────────┐
-│ Host (trusted OS)                                            │
-│                                                              │
-│  GUI/CLI (unprivileged) ──pkexec──▶ Helper (root, 1 session) │
-│                                      │                       │
-│                                      ├─ create netns pf-*    │
-│                                      ├─ veth pfh-* <-> pfv-* │
-│                                      ├─ nftables default-drop│
-│                                      ├─ host guard + NAT     │
-│                                      ├─ tmpfs profile (noswap)│
-│                                      └─ launch Firefox       │
-│                                                              │
-│  Firefox (unprivileged, inside netns)                        │
-│    ├─ VPN extension ──▶ pinned proxy/control endpoints       │
-│    ├─ privacyFox inspector/verifier support                  │
-│    └─ traffic blocked unless allowed by rules                │
-└──────────────────────────────────────────────────────────────┘
+Linux (primary)
+  GUI/CLI (unprivileged)
+      -> pkexec/polkit -> helper (root, 1 session)
+            -> create netns + veth
+            -> apply default-drop nftables + host guard
+            -> prepare ephemeral profile/prefs/extensions
+            -> launch Firefox (unprivileged) inside netns
+            -> verify exit IP != real IP (fail closed)
+
+Windows 11 (experimental)
+  GUI/CLI
+      -> elevated WFP enforcer (UAC/admin)
+            -> app-scoped WFP default-block for firefox.exe
+            -> allow only pinned endpoint IP:port + localhost IPC
+            -> launch Firefox with isolated profile
+            -> if enforcer exits: terminate Firefox (fail-closed session behavior)
 ```
 
 ### Session lifecycle (high level)
@@ -476,7 +497,7 @@ See also: [`docs/extension-profiles.md`](docs/extension-profiles.md)
 | Browser state | No persistent disk traces | tmpfs profile, noswap, teardown cleanup |
 | Extension integrity | No silent tampered update | pinned SHA-256, addon ID check, updates disabled |
 | Privilege separation | Minimize root surface | root helper only for setup; Firefox unprivileged |
-| Verification | No “protected” without proof | fail-closed real vs exit IP check |
+| Verification | No "protected" claim without proof | fail-closed real vs exit IP check |
 
 See [`THREAT-MODEL.md`](THREAT-MODEL.md) for the full, conservative model.
 
@@ -575,6 +596,7 @@ src/privacyfox/
     policies.py          Firefox policies/preferences hardening
     verify.py            real vs exit IP verification
     doctor.py            preflight checks
+  platforms/windows/     Windows WFP session + process/job-object helpers
   browsers/
     firefox.py           Firefox launch spec
     sandbox.py           privileged handoff / sandboxing helpers
@@ -586,6 +608,7 @@ src/privacyfox/
 verifier/                companion extension + native host
 docs/                    architecture, profiles, leak test docs
 packaging/               PKGBUILD, desktop, polkit, tmpfiles
+windows/                 Windows 11 WFP enforcer prototype + scripts/docs
 scripts/                 dev/install/check/build scripts
 tests/                   unit/integration tests
 ```
@@ -599,15 +622,15 @@ tests/                   unit/integration tests
 - Ensure nftables/iproute2/polkit are present and kernel supports namespaces.
 - For tmpfs noswap issues, use a recent kernel (6.5+ recommended).
 
-### GUI starts but session won’t become Protected
+### GUI starts but session won't become Protected
 - Check VPN profile endpoints and extension behavior.
 - Confirm verifier setup (`PRIVACYFOX_VERIFIER_XPI`, native host, verification settings).
 - In dev mode, set `PRIVACYFOX_REQUIRE_VERIFICATION=0` only to debug non-verification issues.
 - Run `privacyfox doctor` and inspect GUI diagnostics.
 
-### “New fingerprint” doesn’t change what I expected
+### "New fingerprint" doesn't change what I expected
 - It restarts the session and applies the selected persona.
-- `Random (Firefox)` gives a coherent Firefox persona; it’s not “random everything”.
+- `Random (Firefox)` gives a coherent Firefox persona; it's not "random everything".
 - RFP-style common fingerprints and persona spoofing have tradeoffs; no method is perfect.
 
 ### A site breaks
@@ -630,19 +653,21 @@ tests/                   unit/integration tests
 - **Fingerprinting**: reduced, not eliminated. Spoofing can add mismatch signals.
 - **Verification dependencies**: relies on reachable IP-echo endpoints/check flow.
 - **Local root/compromised host** is out of scope.
+- **Windows WFP mode is experimental**: app-scoped only (no netns equivalent), no exit-IP/tunnel verification, no service-managed crash-resilient enforcement. Fail-closed session handling terminates Firefox if the enforcer exits.
 
 ---
 
 ## Documentation
 
-- [`THREAT-MODEL.md`](THREAT-MODEL.md) — security boundaries and invariants
-- [`docs/architecture.md`](docs/architecture.md) — module map and session lifecycle
-- [`docs/extension-profiles.md`](docs/extension-profiles.md) — profile schema and step-by-step authoring
-- [`docs/leak-testing.md`](docs/leak-testing.md) — reproducible manual leak tests
-- [`docs/comparison.md`](docs/comparison.md) — honest comparison with related tools
-- [`SECURITY.md`](SECURITY.md) — vulnerability reporting
-- [`CHANGELOG.md`](CHANGELOG.md) — notable changes
-- [Releases](https://github.com/x6mzat/privacyfox/releases) — published binaries, checksums and release notes
+- [`THREAT-MODEL.md`](THREAT-MODEL.md) - security boundaries and invariants
+- [`docs/architecture.md`](docs/architecture.md) - module map and session lifecycle
+- [`windows/README.md`](windows/README.md) - Windows 11 WFP prototype status, limits, and validation checklist
+- [`docs/extension-profiles.md`](docs/extension-profiles.md) - profile schema and step-by-step authoring
+- [`docs/leak-testing.md`](docs/leak-testing.md) - reproducible manual leak tests
+- [`docs/comparison.md`](docs/comparison.md) - honest comparison with related tools
+- [`SECURITY.md`](SECURITY.md) - vulnerability reporting
+- [`CHANGELOG.md`](CHANGELOG.md) - notable changes
+- [Releases](https://github.com/x6mzat/privacyfox/releases) - published binaries, checksums and release notes
 
 ---
 
@@ -661,4 +686,4 @@ https://github.com/x6mzat/privacyfox
 
 ## License
 
-MIT — see [`LICENSE`](LICENSE).
+MIT - see [`LICENSE`](LICENSE).
