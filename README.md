@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/x6mzat/privacyfox/actions/workflows/ci.yml/badge.svg)](https://github.com/x6mzat/privacyfox/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Releases](https://img.shields.io/github/v/release/x6mzat/privacyfox?include_prereleases&display_name=tag&sort=semver)](https://github.com/x6mzat/privacyfox/releases)
 
 privacyFox is a **privacy-focused Firefox launcher for Linux** (Arch-first) that runs Firefox inside a **dedicated network namespace** with a **default-drop kill switch**. It is built for people who want a practical, transparent “browser VPN” workflow with strong local isolation, ephemeral profiles, and honest security boundaries.
 
