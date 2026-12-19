@@ -539,11 +539,11 @@ const TL=[['$ privacyfox doctor',''],['ok','nftables, iproute2, bubblewrap and p
 const tp=document.getElementById('tp');let tdone=0;
 function typeT(){if(tdone)return;tdone=1;let i=0;
  const esc=t=>t.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+ function fmt(k,t){if(k[0]==='$')return esc(k)+'\n';if(k==='ok')return '<span class="c">[ok]</span> '+esc(t)+'\n';if(k==='..')return '<span class="k">[..]</span> '+esc(t)+'\n';return '\n<span class="c">session status: '+esc(t)+'</span>\n'}
  const line=()=>{if(i>=TL.length)return;const [k,t]=TL[i++];
   if(rm){tp.insertAdjacentHTML('beforeend',fmt(k,t));line();return}
   if(k[0]==='$'){let n=0;const sp=document.createElement('span');tp.append(sp);const iv=setInterval(()=>{sp.textContent=k.slice(0,++n);if(n>=k.length){clearInterval(iv);tp.append('\n');setTimeout(line,350)}},38)}
   else{tp.insertAdjacentHTML('beforeend',fmt(k,t));setTimeout(line,k==='st'?0:420)}};
- function fmt(k,t){if(k[0]==='
  line()}
 new IntersectionObserver((es,o)=>{if(es[0].isIntersecting){typeT();o.disconnect()}},{threshold:.35}).observe(document.getElementById('tp'));
 
