@@ -5,6 +5,24 @@ All notable changes to this project should be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once releases are tagged.
 
+## [0.1.3] - 2026-05-08
+
+### Added
+- Windows 11 native WFP session hardening: fail-closed partial-start cleanup, session lock handling, status-file checks, and best-effort Job Object process termination for Firefox sessions.
+- Windows WFP enforcer hardening: Administrator check, single-instance mutex, atomic status file writes, and transactional WFP filter installation/commit.
+- Windows GUI/CLI fail-closed behavior when the WFP enforcer exits unexpectedly while Firefox is running (Firefox is terminated to avoid unprotected browsing).
+
+### Changed
+- README updated to reflect current Linux (primary netns) and Windows 11 (experimental app-scoped WFP) status, including limitations and run/build notes.
+- Windows documentation updated to describe the actual enforcement model and remaining gaps (no netns equivalent, no exit-IP/tunnel verification, dynamic WFP session lifecycle).
+
+### Fixed
+- GitHub Actions CI workflow now uses valid action majors (ctions/checkout@v4, ctions/setup-python@v5).
+- Ruff/lint regressions in Windows WFP Python modules fixed.
+
+### Security
+- Windows WFP status reporting no longer overwrites an error state with a cleaned state on failure.
+
 ## [0.1.2] - 2026-12-18
 
 ### Added
@@ -14,25 +32,6 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 
 ### Fixed
 - CI checks on Python 3.11/3.12: Ruff/Mypy clean, GUI smoke test skips when system GL libraries are missing.
-
-## [Unreleased]
-
-### Added
-- Explicit WebRTC/media-device hardening preferences, locked in `user.js` and enterprise policy.
-- Coherent fingerprint personas carrying UA, platform, timezone, locale, Accept-Language, window size and font allowlist; same persona used for `user.js` and browser environment.
-- DNS resolver allowlist validation: resolver answers are accepted only when already pinned in the profile allowlist; missing/empty/unpinned results fail closed.
-- Doctor display check with Wayland OK and visible X11 warning.
-- Manual WebRTC/DNS/X11 leak-test guidance and threat-model limitations.
-- Repository security policy, changelog, comparison, extension profile, and leak-testing documentation.
-
-### Changed
-- README Quick Start now documents the secure verification-default path; `PRIVACYFOX_REQUIRE_VERIFICATION=0` moved to a clearly separated development/lab-only section.
-
-### Security
-- Documented that the free 1VPN HTTPS proxy endpoints terminate TLS with their own certificate and therefore break HTTPS sites with `SSL_ERROR_BAD_CERT_DOMAIN`; added an explicit "do not add exceptions" warning to the README and profile notes.
-- Pinned the runtime-discovered `free-amsterdam-https-4-1.cloudwidecdn.com` endpoint so the fail-closed allowlist matches the host the extension actually connects to.
-- `media.navigator.enabled` is disabled and locked as part of the WebRTC/media hardening set.
-- CDN/DNS rotation no longer widens the firewall allowlist automatically.
 
 ## [0.1.0] - Unreleased
 

@@ -200,6 +200,7 @@ Prebuilt releases are published on the [GitHub Releases page](https://github.com
 
 | Version | Date | Highlights | Assets |
 | --- | --- | --- | --- |
+| [v0.1.3](https://github.com/x6mzat/privacyfox/releases/tag/v0.1.3) | 2026-05-08 | Windows-native WFP hardening follow-up: fail-closed session cleanup, enforcer admin/mutex/status/transaction hardening, CI fix, and updated docs/README. Linux behaviour unchanged. | Windows source build (no prebuilt assets attached by this release) |
 | [v0.1.2](https://github.com/x6mzat/privacyfox/releases/tag/v0.1.2) | 2026-12-18 | Windows 11 WFP release: branded GUI + app-scoped WFP enforcer, pinned hosts injection, temporary Firefox policies, session lifecycle fixes. Linux behaviour unchanged. | [`privacyfox-gui.exe`](https://github.com/x6mzat/privacyfox/releases/download/v0.1.2/privacyfox-gui.exe), [`PrivacyFoxWfpEnforcer.exe`](https://github.com/x6mzat/privacyfox/releases/download/v0.1.2/PrivacyFoxWfpEnforcer.exe) |
 | [v0.1.1](https://github.com/x6mzat/privacyfox/releases/tag/v0.1.1) | 2026-11-26 | Initial fail-closed netns/nftables Firefox launcher with PyQt6 GUI, CLI, 1VPN profile, uBlock Origin, inspector, homepage/fingerprint UI and dev install flow. | Source tarball / zipball on the release page |
 
@@ -687,3 +688,4 @@ https://github.com/x6mzat/privacyfox
 ## License
 
 MIT - see [`LICENSE`](LICENSE).
+
