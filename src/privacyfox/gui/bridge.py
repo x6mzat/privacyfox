@@ -590,6 +590,8 @@ class HelperBridge(QObject):
         proc = self._preview_proc
         enforcer = getattr(self, "_preview_enforcer", None)
         profile_path = getattr(self, "_preview_profile_path", None)
+        session = getattr(self, "_preview_session", None)
+        job = getattr(self, "_preview_job", None)
         if proc is None and enforcer is None:
             self.status_changed.emit(StatusSnapshot(state=SessionState.IDLE, message="Ready"))
             return
@@ -610,14 +612,42 @@ class HelperBridge(QObject):
                     proc.kill()
         if profile_path is not None:
             terminate_firefox_for_profile(profile_path)
-        # If there is no monitor-owned process (edge case), tear down enforcer.
-        if proc is None and enforcer is not None and enforcer.poll() is None:
-            try:
-                enforcer.terminate()
-                enforcer.wait(timeout=5)
-            except Exception:
-                with contextlib.suppress(Exception):
-                    enforcer.kill()
+        # If there is no monitor-owned process (edge case), tear down locally.
+        if proc is None:
+            if enforcer is not None and enforcer.poll() is None:
+                try:
+                    enforcer.terminate()
+                    enforcer.wait(timeout=5)
+                except Exception:
+                    with contextlib.suppress(Exception):
+                        enforcer.kill()
+            with contextlib.suppress(Exception):
+                if job is not None and hasattr(job, "terminate"):
+                    job.terminate(1)  # type: ignore[attr-defined]
+            with contextlib.suppress(Exception):
+                if session is not None:
+                    session.cleanup()
+            with contextlib.suppress(Exception):
+                if job is not None and hasattr(job, "close"):
+                    job.close()  # type: ignore[attr-defined]
+            with contextlib.suppress(Exception):
+                if getattr(self, "_windows_lock_held", False):
+                    from privacyfox.platforms.windows.wfp_session import _release_session_lock
+                    _release_session_lock(self.settings)
+                    self._windows_lock_held = False
+            self._preview_proc = None
+            self._preview_profile = None
+            self._preview_profile_path = None
+            self._preview_started_at = None
+            self._preview_enforcer = None
+            self._preview_session = None
+            self._preview_job = None
+            self.status_changed.emit(
+                StatusSnapshot(
+                    state=SessionState.IDLE,
+                    message="Windows session closed; WFP filters removed (if active).",
+                )
+            )
 
     # ------------------------------------------------------------------
     # Internals

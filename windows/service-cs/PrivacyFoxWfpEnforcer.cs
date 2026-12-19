@@ -274,11 +274,15 @@ class PrivacyFoxWfpEnforcer {
         appPathGlobal = app;
         Console.CancelKeyPress += (s, e) => { e.Cancel = true; running = false; };
         WriteStatus("starting", "initializing");
+        string finalStatus = "cleaned";
+        string finalMessage = "filters removed and temporary state cleaned";
         try {
             string err = Install(app, allow.ToArray(), hosts.ToArray(), policies);
             if (err != "OK") {
                 Console.Error.WriteLine(err);
-                WriteStatus("error", err);
+                finalStatus = "error";
+                finalMessage = err;
+                WriteStatus(finalStatus, finalMessage);
                 Console.Out.Flush(); if (logWriter != null) logWriter.Flush();
                 return 1;
             }
@@ -293,7 +297,9 @@ class PrivacyFoxWfpEnforcer {
                 Thread.Sleep(250);
                 if (engine == IntPtr.Zero) {
                     Console.Error.WriteLine("ENGINE_LOST: WFP engine handle is not active");
-                    WriteStatus("error", "WFP engine handle lost");
+                    finalStatus = "error";
+                    finalMessage = "WFP engine handle lost";
+                    WriteStatus(finalStatus, finalMessage);
                     return 1;
                 }
             }
@@ -303,7 +309,7 @@ class PrivacyFoxWfpEnforcer {
         finally {
             Cleanup();
             Console.WriteLine("CLEANED");
-            WriteStatus("cleaned", "filters removed and temporary state cleaned");
+            WriteStatus(finalStatus, finalMessage);
             Console.Out.Flush();
             if (logWriter != null) { try { logWriter.Dispose(); } catch { } }
             try { if (singleInstanceMutex != null) { singleInstanceMutex.ReleaseMutex(); singleInstanceMutex.Dispose(); } } catch { }

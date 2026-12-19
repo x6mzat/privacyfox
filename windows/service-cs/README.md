@@ -4,18 +4,20 @@
 
 ## What it does
 - Dynamic WFP session (filters removed when process exits / engine closes)
-- Provider + sublayer (`privacyfox`)
+- Provider + sublayer (`privacyfox`) installed atomically in a WFP transaction
 - Default **block** for target app on `ALE_AUTH_CONNECT_V4` and `ALE_AUTH_CONNECT_V6`
 - Explicit **permit** rules for loopback (Firefox multiprocess IPC)
 - Explicit **permit** rules for pinned `ip:port` allowlist entries (IPv4)
 - DNS is blocked by default because no DNS endpoint is allowlisted
+- Admin check + single-instance mutex (`Local\PrivacyFox.WfpEnforcer`) to avoid overlapping/conflicting enforcers
+- Writes a status file (`--status`) for session diagnostics (`starting/ready/error/stopping/cleaned`)
 
 ## Important limitations (not final security model)
 - Requires Administrator.
 - App-scoped by executable AppID/path; not a full Windows network namespace.
-- Dynamic session means filters disappear if enforcer exits/crashes (fail-open for the app). Final design must be crash-resilient and service-managed.
+- Dynamic WFP session means BFE removes filters when the enforcer/session ends. Python CLI/GUI compensates by terminating Firefox profile processes (fail-closed session behavior), but this is not a service-managed crash-resilient enforcement plane.
 - No installer/service/ACL-hardened IPC yet.
-- No verified “protected” claim until full service + verification + Windows VM tests pass.
+- No verified "protected"/exit-IP claim until tunnel/exit verification + Windows VM tests pass.
 
 ## Build
 ```powershell
