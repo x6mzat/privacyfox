@@ -1,0 +1,582 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>privacyFox: a Firefox launcher that fails closed</title>
+<meta name="description" content="privacyFox runs Firefox inside an isolated network namespace with a default-drop kill switch, an ephemeral profile and honest security boundaries.">
+<link rel="icon" href="assets/logo.ico">
+<link rel="apple-touch-icon" href="assets/logo.svg">
+<meta name="theme-color" content="#060b08">
+<meta property="og:type" content="website"><meta property="og:title" content="privacyFox: a Firefox launcher that fails closed">
+<meta property="og:description" content="Network namespace, default-drop kill switch, RAM-only profile. Honest about what it does not solve.">
+<meta property="og:image" content="assets/logo.svg"><meta name="twitter:card" content="summary">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"privacyFox","applicationCategory":"SecurityApplication","operatingSystem":"Linux, Windows 11","license":"https://opensource.org/licenses/MIT","softwareVersion":"0.1.3","codeRepository":"https://github.com/x6mzat/privacyfox","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#060b08; --bg2:#0c1510; --line:#1b2a22; --ink:#e6efe9; --mute:#8aa095;
+  --em:#1f9d63; --glow:#3be39a; --deep:#0f5c3b; --warn:#e8b04a;
+  --f:"Bricolage Grotesque",system-ui,sans-serif; --m:"JetBrains Mono",ui-monospace,monospace;
+}
+*{box-sizing:border-box;margin:0}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--ink);font:17px/1.65 var(--f);overflow-x:hidden}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background:radial-gradient(600px circle at var(--mx,70%) var(--my,10%),rgba(59,227,154,.10),transparent 60%)}
+a{color:var(--glow);text-decoration:none}
+a:hover{text-decoration:underline}
+:focus-visible{outline:2px solid var(--glow);outline-offset:3px;border-radius:4px}
+.wrap{max-width:1080px;margin:0 auto;padding:0 24px;position:relative;z-index:1}
+nav{position:sticky;top:0;z-index:10;backdrop-filter:blur(14px);background:rgba(6,11,8,.72);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;gap:28px;height:64px}
+nav img,.brand-logo{width:34px;height:34px;flex:0 0 auto;display:block;object-fit:contain}
+nav b.brand{font-weight:800;font-size:19px;letter-spacing:-.02em;margin-right:auto;display:inline-flex;gap:12px;align-items:center;color:var(--ink);min-width:0;line-height:1}
+footer .fb img{width:30px;height:30px;display:block;object-fit:contain}
+nav a.l{color:var(--mute);font-size:15px}
+nav a.l:hover{color:var(--ink);text-decoration:none}
+.btn{display:inline-block;padding:12px 22px;border-radius:999px;font-weight:600;font-size:16px;border:1px solid var(--line);color:var(--ink);transition:.2s}
+.btn:hover{text-decoration:none;border-color:var(--em)}
+.btn.p{background:linear-gradient(135deg,var(--em),var(--deep));border-color:transparent;box-shadow:0 0 32px rgba(31,157,99,.35)}
+.btn.p:hover{box-shadow:0 0 48px rgba(59,227,154,.5)}
+h1,h2,h3{letter-spacing:-.03em;line-height:1.08}
+h1{font-size:clamp(44px,7.4vw,92px);font-weight:800}
+h2{font-size:clamp(30px,4.4vw,52px);font-weight:800;margin-bottom:18px}
+h3{font-size:20px;font-weight:600;letter-spacing:-.01em;margin-bottom:6px}
+p.lead{color:var(--mute);font-size:20px;max-width:56ch}
+section{padding:96px 0;border-top:1px solid var(--line)}
+.hero{border:0;padding:72px 0 56px}
+.hero .wrap{display:grid;grid-template-columns:1.2fr .8fr;gap:40px;align-items:center}
+.hero h1 span{background:linear-gradient(100deg,var(--ink) 30%,var(--glow));-webkit-background-clip:text;background-clip:text;color:transparent}
+.cta{display:flex;gap:14px;flex-wrap:wrap;margin-top:34px}
+.orb{position:relative;aspect-ratio:1;display:grid;place-items:center}
+.orb::before{content:"";position:absolute;width:62%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle,rgba(59,227,154,.55),transparent 68%);filter:blur(30px);animation:pulse 5s ease-in-out infinite}
+.orb img{position:relative;width:min(88%,420px);height:auto;display:block;filter:drop-shadow(0 20px 60px rgba(31,157,99,.35));transition:transform .15s}
+@keyframes pulse{50%{transform:scale(1.25);opacity:.6}}
+.note{margin-top:40px;padding:16px 20px;border-left:3px solid var(--warn);background:rgba(232,176,74,.06);color:#d9c9a3;font-size:15px;max-width:70ch}
+/* kill switch demo */
+.demo{background:var(--bg2);border:1px solid var(--line);border-radius:20px;padding:22px;margin-top:40px;box-shadow:0 0 80px rgba(31,157,99,.07)}
+.demo canvas{width:100%;height:220px;display:block}
+.demo .bar{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:12px}
+.sw{position:relative;width:64px;height:34px;border-radius:999px;border:1px solid var(--line);background:#14231b;cursor:pointer;padding:0;transition:.25s}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:var(--mute);transition:.25s}
+.sw[aria-checked=true]{background:var(--deep);border-color:var(--em)}
+.sw[aria-checked=true]::after{left:33px;background:var(--glow);box-shadow:0 0 14px var(--glow)}
+.stat{font-family:var(--m);font-size:14px;color:var(--mute);margin-left:auto}
+.stat b{color:var(--glow);font-weight:500}.stat b.x{color:var(--warn)}
+/* layouts */
+.two{display:grid;grid-template-columns:1fr 1fr;gap:0 64px}
+.rows>div{padding:22px 0;border-top:1px solid var(--line)}
+.rows>div:first-child{border-top:0}
+.rows p,.steps p{color:var(--mute);font-size:16px}
+.steps{counter-reset:s;margin-top:34px;display:grid;gap:0}
+.steps>div{display:grid;grid-template-columns:56px 1fr;padding:20px 0;border-top:1px solid var(--line);counter-increment:s}
+.steps>div::before{content:counter(s);font-family:var(--m);color:var(--glow);font-size:15px;padding-top:4px}
+.tags{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+.tags span{padding:7px 14px;border:1px solid var(--line);border-radius:8px;font-size:15px;background:var(--bg2);transition:.2s}
+.tags span:hover{border-color:var(--em);box-shadow:0 0 18px rgba(59,227,154,.2)}
+table{width:100%;border-collapse:collapse;margin-top:28px;font-size:16px}
+th,td{text-align:left;padding:14px 12px;border-top:1px solid var(--line);vertical-align:top}
+th{color:var(--glow);font-weight:600;width:20%}td:last-child{color:var(--mute)}
+pre{font:14.5px/1.7 var(--m);background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:20px 22px;overflow-x:auto;color:#cfe3d7;position:relative}
+.cp{position:absolute;top:10px;right:10px;font:13px var(--f);background:#14231b;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:5px 12px;cursor:pointer}
+.cp:hover{border-color:var(--em)}
+.rel{background:linear-gradient(160deg,#0f2218,var(--bg2));border:1px solid var(--em);border-radius:20px;padding:34px;box-shadow:0 0 70px rgba(31,157,99,.14)}
+.rel code,.hash{font-family:var(--m);font-size:12.5px;color:var(--mute);word-break:break-all}
+.lim li{padding:14px 0;border-top:1px solid var(--line);color:var(--mute);list-style:none}
+.lim li b{color:var(--ink)}
+footer{padding:48px 0;border-top:1px solid var(--line);color:var(--mute);font-size:15px}
+footer .wrap{display:flex;gap:24px;flex-wrap:wrap;align-items:center}
+footer img{width:28px}
+.rv{opacity:0;transform:translateY(14px);transition:.7s}.rv.in{opacity:1;transform:none}
+@media(max-width:820px){.hero .wrap,.two{grid-template-columns:1fr}.orb{max-width:340px;margin:auto;order:-1}nav a.l:not(.keep){display:none}nav .wrap{gap:18px}th{width:auto}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.rv{opacity:1;transform:none}}
+
+#pg{position:fixed;top:0;left:0;height:2px;width:0;background:linear-gradient(90deg,var(--deep),var(--glow));z-index:20;box-shadow:0 0 10px var(--glow)}
+.hero{position:relative}
+.hero::before{content:"";position:absolute;inset:0;background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:56px 56px;opacity:.4;-webkit-mask-image:radial-gradient(ellipse at 72% 40%,#000,transparent 70%);mask-image:radial-gradient(ellipse at 72% 40%,#000,transparent 70%)}
+.lab{margin-top:26px}
+.pick{display:flex;flex-wrap:wrap;gap:8px}
+.pick button{font:500 14.5px var(--f);color:var(--mute);background:var(--bg2);border:1px solid var(--line);border-radius:8px;padding:8px 14px;cursor:pointer;transition:.2s}
+.pick button:hover{color:var(--ink);border-color:var(--em)}
+.pick button.on{color:var(--ink);border-color:var(--glow);background:#0f2218;box-shadow:0 0 18px rgba(59,227,154,.2)}
+.dos{margin-top:18px;background:var(--bg2);border:1px solid var(--line);border-radius:16px;padding:22px}
+.dh{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.dh b{font-size:20px;letter-spacing:-.01em}
+.bd{font:500 13px var(--m);padding:3px 10px;border-radius:999px;color:var(--glow);border:1px solid var(--em)}
+.bd.w{color:var(--warn);border-color:var(--warn)}
+dl{display:grid;grid-template-columns:130px 1fr;gap:0}
+dt,dd{padding:9px 0;border-top:1px solid var(--line);font-size:15px}
+dt{color:var(--mute)}dd{font-family:var(--m);font-size:13.5px;color:#cfe3d7;word-break:break-word}
+dd.fl{animation:fl .6s}@keyframes fl{from{color:var(--glow);text-shadow:0 0 12px var(--glow)}}
+.pm{margin-top:12px;color:var(--warn);font-size:14.5px;min-height:1.6em}
+.fine{color:var(--mute);font-size:13.5px;margin-top:10px}
+.hr{display:grid;grid-template-columns:1fr auto auto;gap:14px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.hr code{font:12.5px var(--m);color:var(--mute);word-break:break-all}.hr span{font-size:14px}
+.cp.s{position:static}
+.faq details{border-top:1px solid var(--line);padding:18px 0}
+.faq summary{cursor:pointer;font-weight:600;font-size:18px;list-style:none;display:flex;justify-content:space-between;gap:16px}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"+";color:var(--glow);font-family:var(--m);transition:transform .25s}
+.faq details[open] summary::after{transform:rotate(45deg)}
+.faq details p{color:var(--mute);margin-top:10px;font-size:16px}
+@media(max-width:820px){.hr{grid-template-columns:1fr}dl{grid-template-columns:100px 1fr}}
+
+/* v3 polish */
+.btn{position:relative;overflow:hidden;background:transparent;font-family:var(--f);cursor:pointer;line-height:1.4}
+.btn.p{color:#fff}
+.btn.p::after{content:"";position:absolute;top:0;left:-60%;width:40%;height:100%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.38),transparent);transform:skewX(-20deg);transition:left .6s}
+.btn.p:hover::after{left:130%}
+.btn:hover{transform:translateY(-2px)}
+#bg{position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.6}
+body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:50;opacity:.05;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>")}
+nav{transition:.3s}nav.sc{background:rgba(6,11,8,.92);box-shadow:0 12px 40px rgba(0,0,0,.45)}
+nav a.l{position:relative;transition:.2s}
+nav a.l.act{color:var(--ink)}
+nav a.l.act::after{content:"";position:absolute;left:0;right:0;bottom:-8px;height:2px;border-radius:2px;background:var(--glow);box-shadow:0 0 10px var(--glow)}
+section{border-top:0;position:relative}
+section::before{content:"";position:absolute;top:0;left:50%;width:min(1080px,90%);height:1px;transform:translateX(-50%);background:linear-gradient(90deg,transparent,var(--em),transparent);opacity:.45}
+h2{background:linear-gradient(180deg,#fff 30%,#8fb3a0);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero h1 span{background:linear-gradient(100deg,var(--ink) 20%,var(--glow) 45%,#9dffd0 55%,var(--ink) 80%);background-size:220% auto;-webkit-background-clip:text;background-clip:text;color:transparent;animation:sh 7s linear infinite}
+@keyframes sh{to{background-position:-220% 0}}
+.hero h1{text-shadow:0 0 80px rgba(59,227,154,.15)}
+.orb{perspective:900px}
+.orb i{position:absolute;border-radius:50%;inset:2%;border:1px dashed rgba(59,227,154,.32);animation:rot 40s linear infinite}
+.orb i.r2{inset:-7%;border-style:solid;border-color:rgba(59,227,154,.12);animation-duration:70s;animation-direction:reverse}
+.orb i::after{content:"";position:absolute;top:-4px;left:50%;width:8px;height:8px;border-radius:50%;background:var(--glow);box-shadow:0 0 16px 2px var(--glow)}
+@keyframes rot{to{transform:rotate(360deg)}}
+.orb img{animation:flt 7s ease-in-out infinite}
+@keyframes flt{50%{translate:0 -10px}}
+.sp{position:relative}
+.sp::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:radial-gradient(340px circle at var(--x,50%) var(--y,0),rgba(59,227,154,.14),transparent 60%);opacity:0;transition:opacity .3s}
+.sp:hover::before{opacity:1}
+@property --a{syntax:"<angle>";initial-value:0deg;inherits:false}
+.rel{border:1px solid transparent;background:linear-gradient(160deg,#0f2218,#0c1510) padding-box,conic-gradient(from var(--a),var(--em),transparent 28%,var(--glow) 55%,transparent 78%,var(--em)) border-box;animation:sa 8s linear infinite}
+@keyframes sa{to{--a:360deg}}
+.demo,.dos{transition:border-color .3s,box-shadow .3s}
+.demo:hover,.dos:hover{border-color:var(--em);box-shadow:0 0 70px rgba(31,157,99,.16)}
+.tags span{cursor:default}.tags span:hover{transform:translateY(-2px)}
+.rows>div{transition:.25s}.rows>div:hover{padding-left:14px;box-shadow:inset 3px 0 0 var(--glow)}
+.steps>div{transition:.25s}.steps>div:hover{background:linear-gradient(90deg,rgba(59,227,154,.07),transparent)}
+.steps>div::before{font-size:17px;text-shadow:0 0 14px var(--glow)}
+.term{background:#050907;border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.5),0 0 60px rgba(31,157,99,.1)}
+.tb{display:flex;align-items:center;gap:8px;padding:12px 16px;background:#0c1510;border-bottom:1px solid var(--line)}
+.tb i{width:11px;height:11px;border-radius:50%;background:#1b2a22}.tb i:first-child{background:#e8b04a}.tb i:nth-child(2){background:#3be39a}
+.tb span{margin-left:auto;margin-right:auto;font:13px var(--m);color:var(--mute)}
+.term pre{border:0;border-radius:0;background:transparent;min-height:318px;font-size:13.5px;line-height:1.75}
+.term .c{color:var(--glow)}.term .d{color:var(--mute)}.term .k{color:var(--warn)}
+.term pre::after{content:"";display:inline-block;width:8px;height:1.1em;background:var(--glow);vertical-align:text-bottom;animation:bl 1s steps(1) infinite}
+@keyframes bl{50%{opacity:0}}
+.rv{transition:opacity .8s,transform .8s cubic-bezier(.2,.7,.2,1)}
+
+/* v4 mobile and pro */
+.skip{position:fixed;left:12px;top:-60px;z-index:100;background:var(--glow);color:#02130b;padding:10px 16px;border-radius:8px;font-weight:600}.skip:focus{top:12px;text-decoration:none}
+.burger{display:none;width:44px;height:44px;border:1px solid var(--line);border-radius:12px;background:var(--bg2);flex-direction:column;align-items:center;justify-content:center;gap:5px;cursor:pointer;padding:0}
+.burger i{width:18px;height:2px;border-radius:2px;background:var(--ink);transition:.25s}
+.burger[aria-expanded=true] i:nth-child(1){transform:translateY(7px) rotate(45deg)}
+.burger[aria-expanded=true] i:nth-child(2){opacity:0}
+.burger[aria-expanded=true] i:nth-child(3){transform:translateY(-7px) rotate(-45deg)}
+.mm{position:fixed;top:64px;left:0;right:0;z-index:9;background:rgba(6,11,8,.97);backdrop-filter:blur(16px);border-bottom:1px solid var(--line);padding:8px 20px 22px;opacity:0;visibility:hidden;transform:translateY(-10px);transition:.25s}
+.mm.open{opacity:1;visibility:visible;transform:none}
+.mm a{display:block;padding:15px 0;font-size:19px;font-weight:600;color:var(--ink);border-bottom:1px solid var(--line)}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:34px}
+.pl{background:var(--bg2);border:1px solid var(--line);border-radius:16px;padding:26px;transition:.3s}
+.pl:hover{border-color:var(--em)}
+.pl .bd{display:inline-block;margin-bottom:14px}.pl p{color:var(--mute);font-size:16px}
+.docs{display:grid;grid-template-columns:repeat(2,1fr);gap:0 48px;margin-top:30px}
+.doc{display:flex;flex-direction:column;gap:2px;padding:20px 4px;border-top:1px solid var(--line);color:var(--ink);transition:.25s}
+.doc:hover{text-decoration:none;padding-left:14px;box-shadow:inset 3px 0 0 var(--glow)}
+.doc b{font-size:18px}.doc span{color:var(--mute);font-size:15.5px}
+.lim.yes li{border-left:2px solid var(--em);padding-left:16px}.lim.yes li b{color:var(--glow)}
+footer .wrap.fc{display:grid;grid-template-columns:1.6fr 1fr 1fr;gap:36px;align-items:start}
+footer .fb{display:flex;align-items:center;gap:10px;color:var(--ink);font-size:19px;margin-bottom:10px}
+footer p{max-width:36ch}footer h3{font-size:15px;color:var(--ink);margin-bottom:10px}
+footer .fc a{display:block;padding:5px 0;color:var(--mute)}footer .fc a:hover{color:var(--glow);text-decoration:none}
+footer .legal{display:block;margin-top:34px;padding-top:22px;border-top:1px solid var(--line);font-size:14px}
+#top{position:fixed;right:18px;bottom:18px;z-index:20;width:48px;height:48px;border-radius:50%;display:grid;place-items:center;background:var(--bg2);border:1px solid var(--em);color:var(--glow);font-size:13px;font-weight:600;opacity:0;visibility:hidden;transition:.3s;box-shadow:0 0 24px rgba(59,227,154,.25)}
+#top.show{opacity:1;visibility:visible}#top:hover{text-decoration:none;transform:translateY(-3px)}
+@media(hover:none){.rows>div:hover,.doc:hover{padding-left:0;box-shadow:none}.btn:hover{transform:none}}
+@media(max-width:820px){
+  nav a.l,nav a.btn{display:none}.burger{display:flex}
+  .grid3,.docs,footer .wrap.fc{grid-template-columns:1fr}
+  section{padding:64px 0}.hero{padding:36px 0 24px}
+  .wrap{padding:0 20px}
+  .hero .wrap{gap:12px}.orb{max-width:250px}
+  p.lead{font-size:18px}
+  .two{gap:28px}
+  .term pre{font-size:12px;min-height:290px;padding:16px}
+  .rel{padding:24px 20px}
+  body::after{display:none}
+}
+@media(max-width:620px){
+  .cta .btn{width:100%;text-align:center}
+  .demo{padding:14px;border-radius:16px}.demo .bar .stat{margin-left:0;width:100%}
+  .demo canvas{height:190px}
+  table,tbody,tr,th,td{display:block}tr{border-top:1px solid var(--line);padding:14px 0}
+  th,td{border:0;padding:0}th{margin-bottom:2px}
+  .steps>div{grid-template-columns:40px 1fr}
+  .dos{padding:16px}dl{grid-template-columns:1fr}dt{border:0;padding-bottom:0}dd{border:0;padding-top:2px}
+  .pick button{flex:1 1 auto;text-align:center}
+  .faq summary{font-size:17px}
+  pre{font-size:12.5px;padding:16px}
+  .note{font-size:14.5px}
+}
+
+/* v5 */
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-top:26px}
+.tabs button{font:500 14.5px var(--f);color:var(--mute);background:var(--bg2);border:1px solid var(--line);border-radius:8px;padding:10px 16px;cursor:pointer;transition:.2s}
+.tabs button:hover{color:var(--ink);border-color:var(--em)}
+.tabs button.on{color:var(--ink);border-color:var(--glow);background:#0f2218;box-shadow:0 0 18px rgba(59,227,154,.2)}
+.tp{display:none;margin-top:30px}.tp.on{display:block;animation:fi .4s}@keyframes fi{from{opacity:0;transform:translateY(8px)}}
+.hrow{display:grid;grid-template-columns:100px 1fr;gap:6px 20px;padding:16px 0;border-top:1px solid var(--line)}
+.hrow a{font:500 16px var(--m)}.hrow span{color:var(--mute);font-size:15.5px}
+@media(max-width:620px){.hrow{grid-template-columns:1fr}.tabs button{flex:1 1 auto}}
+</style>
+</head>
+<body>
+<a class="skip" href="#demo">Skip to content</a>
+<canvas id="bg" aria-hidden="true"></canvas>
+<div id="pg"></div>
+<nav><div class="wrap">
+  <b class="brand"><img class="brand-logo" src="assets/logo.svg" alt="privacyFox logo" width="34" height="34" decoding="async">privacyFox</b>
+  <a class="l" href="#how">How it works</a><a class="l" href="#features">Features</a><a class="l" href="#security">Security</a><a class="l" href="#platforms">Platforms</a><a class="l" href="#docs">Docs</a><a class="l" href="#faq">FAQ</a><a class="l keep" href="#download">Download</a>
+  <a class="btn" href="https://github.com/x6mzat/privacyfox">GitHub</a>
+  <button class="burger" id="bu" aria-label="Menu" aria-expanded="false" aria-controls="mm"><i></i><i></i><i></i></button>
+</div></nav>
+<div class="mm" id="mm"><a href="#how">How it works</a><a href="#features">Features</a><a href="#security">Security</a><a href="#platforms">Platforms</a><a href="#docs">Docs</a><a href="#faq">FAQ</a><a href="#download">Download</a><a href="https://github.com/x6mzat/privacyfox">GitHub</a></div>
+<noscript><p style="padding:12px 24px;background:#1b2a22;color:#e6efe9;position:relative;z-index:2">JavaScript is off. The page works, but the demos and animations are disabled.</p></noscript>
+
+<header class="hero"><div class="wrap">
+  <div>
+    <h1>Firefox that <span>fails closed.</span></h1>
+    <p class="lead" style="margin-top:22px">On Linux, privacyFox runs Firefox inside its own network namespace with a default-drop kill switch and a RAM-only profile. Windows 11 support is experimental and app-scoped.</p>
+    <div class="cta">
+      <a class="btn p" href="#download">Download v0.1.2</a>
+      <a class="btn" href="#start">Install from source</a>
+    </div>
+    <p class="note"><b>Not a system VPN.</b> Only the Firefox session privacyFox launches is constrained. Other apps on your computer are not. The Windows build is experimental: it is not equivalent to Linux isolation and has no exit-IP verification.</p>
+  </div>
+  <div class="orb"><i class="r1"></i><i class="r2"></i><img id="logo" src="assets/logo.svg" alt="privacyFox logo" width="512" height="512" decoding="async" fetchpriority="high"></div>
+</div></header>
+
+<section id="demo" style="padding-top:64px"><div class="wrap">
+  <h2>Try the kill switch</h2>
+  <p class="lead">On Linux, traffic only leaves through the pinned VPN or proxy endpoint. When the tunnel is not verified, everything else is dropped, including DNS and IPv6.</p>
+  <div class="demo">
+    <div class="bar">
+      <button class="sw" id="sw" role="switch" aria-checked="true" aria-label="Tunnel verified"></button>
+      <span id="lbl">Tunnel verified</span>
+      <span class="stat">sent <b id="ok">0</b> &nbsp; dropped <b class="x" id="dr">0</b></span>
+    </div>
+    <canvas id="cv" aria-label="Packets flow from Firefox through the firewall to the pinned endpoint"></canvas>
+  </div>
+</div></section>
+
+<section id="term"><div class="wrap two">
+  <div class="rv"><h2>Check first, then launch</h2><p class="lead">The doctor command tells you what is missing. On Linux, a session only reaches Protected after the exit IP check passes.</p>
+  <p class="fine">Illustrative output, not a real capture.</p></div>
+  <div class="term rv"><div class="tb"><i></i><i></i><i></i><span>privacyfox</span></div><pre id="tp" aria-live="off"></pre></div>
+</div></section>
+
+<section id="how"><div class="wrap two">
+  <div class="rv">
+    <h2>Most browser VPNs fail quietly</h2>
+    <p class="lead">DNS leaks, IPv6 leaks, proxy bypasses, saved browser state, tunnels that die without telling you. privacyFox treats each one as an engineering problem.</p>
+  </div>
+  <div class="rows rv">
+    <div><h3>Fail closed</h3><p>If the tunnel is not verified, the session is not trusted.</p></div>
+    <div><h3>Ephemeral by default</h3><p>The profile lives in tmpfs and is destroyed when you stop.</p></div>
+    <div><h3>Inspectable</h3><p>Plain Python, nftables rules, YAML profiles, tests and docs.</p></div>
+    <div><h3>Honest</h3><p>A written threat model and clear limits. No claims of anonymity.</p></div>
+  </div>
+</div>
+<div class="wrap rv" style="margin-top:72px">
+  <h2 style="font-size:34px">What happens when you press Start on Linux</h2>
+  <div class="steps">
+    <div><div><h3>Prepare</h3><p>Resolve the profile, validate the pinned XPI, prepare runtime paths.</p></div></div>
+    <div><div><h3>Lock the network</h3><p>Create the namespace and veth pair, apply default-drop nftables rules, pin DNS.</p></div></div>
+    <div><div><h3>Build the profile</h3><p>Mount tmpfs with noswap, write hardened preferences, install extensions, apply the persona.</p></div></div>
+    <div><div><h3>Launch Firefox</h3><p>Firefox runs unprivileged inside the namespace and the bubblewrap sandbox.</p></div></div>
+    <div><div><h3>Verify</h3><p>Compare your real public IP with the exit IP seen by the browser.</p></div></div>
+    <div><div><h3>Protected, then teardown</h3><p>The session is marked Protected only after a successful check. Stop removes rules, namespace, veth and profile.</p></div></div>
+  </div>
+</div></section>
+
+<section id="features"><div class="wrap">
+  <h2>Features</h2>
+  <p class="fine" style="font-size:15px">The network and sandbox features below describe the Linux build. See Platform support for Windows.</p>
+  <div class="two" style="margin-top:36px">
+    <div class="rows rv">
+      <div><h3>Network and kill switch</h3><p>One namespace per session, default-drop egress to pinned endpoints only, host-side guard rules on the veth pair, no resolver inside the namespace, port 53 blocked, IPv6 dropped.</p></div>
+      <div><h3>DNS pinning</h3><p>Hostnames are resolved before lockdown and pinned in /etc/hosts. A rotated IP that is not in the reviewed profile fails closed instead of widening the firewall.</p></div>
+      <div><h3>Filesystem sandbox</h3><p>Firefox runs in bubblewrap with a private /tmp, read-only system directories, no real $HOME, dropped capabilities and one display socket.</p>
+      </div>
+    </div>
+    <div class="rows rv">
+      <div><h3>Ephemeral profile</h3><p>No history, cache or session restore on disk. Telemetry, safe browsing remote features and other leaky defaults are disabled.</p></div>
+      <div><h3>WebRTC lockdown</h3><p>Peer connections, media devices, ICE and TURN servers are disabled and policy-locked. A leak test showing a local address means the session failed.</p></div>
+      <div><h3>Pinned extensions</h3><p>XPI digest and add-on ID are checked before install. Profiles that need an account or manual connect are rejected by design.</p></div>
+    </div>
+  </div>
+  <div class="rv" style="margin-top:64px">
+    <h2 style="font-size:34px">Fingerprint personas</h2>
+    <p class="lead">Pick how the browser looks to websites. Each persona sets user agent, platform, timezone, language, window size and fonts together, so they stay consistent. Press New fingerprint for a fresh identity.</p>
+    <div class="lab" id="lab">
+      <div class="pick" role="tablist" aria-label="Fingerprint persona">
+        <button data-p="rand" class="on">Random (Firefox)</button><button data-p="ffL">Firefox Linux</button><button data-p="ffW">Firefox Windows</button><button data-p="ffM">Firefox macOS</button><button data-p="chW">Chrome Windows</button><button data-p="edW">Edge Windows</button><button data-p="saM">Safari macOS</button><button data-p="zeL">Zen Linux</button>
+      </div>
+      <div class="dos"><div class="dh"><b id="pn">Firefox on Linux</b><span id="pb" class="bd">coherent</span><button class="btn p" id="nf" style="margin-left:auto;padding:8px 16px;font-size:14px">New fingerprint</button></div>
+        <dl id="pd"></dl>
+        <p id="pm" class="pm"></p>
+      </div>
+      <p class="fine">Example values for illustration. The real ones come from the persona definition in the repository.</p>
+    </div>
+    <p class="note" style="border-color:var(--em);background:rgba(31,157,99,.07);color:var(--mute)">Spoofing a non-Firefox browser from Firefox can leave engine-level mismatches that advanced fingerprinting detects. Personas do not change your real timezone, screen, GPU or installed fonts.</p>
+  </div>
+</div></section>
+
+<section id="security"><div class="wrap">
+  <h2>Security model</h2>
+  <p class="lead">What privacyFox tries to guarantee on Linux, and how.</p>
+  <table class="rv">
+    <tr><th>Network egress</th><td>No silent bypass outside allowed endpoints: namespace, nftables default-drop, host guard.</td></tr>
+    <tr><th>DNS</th><td>No leak to the system resolver: pinned hosts, no resolver in the namespace, port 53 blocked.</td></tr>
+    <tr><th>IPv6</th><td>Disabled in the namespace and dropped by the firewall.</td></tr>
+    <tr><th>Browser state</th><td>No persistent disk traces: tmpfs profile, noswap, teardown cleanup.</td></tr>
+    <tr><th>Extensions</th><td>No silent tampered update: pinned SHA-256, add-on ID check, updates disabled.</td></tr>
+    <tr><th>Privileges</th><td>Root only for setup through a polkit helper. Firefox runs as your user.</td></tr>
+    <tr><th>Verification</th><td>No Protected state without proof: real IP and exit IP must differ.</td></tr>
+  </table>
+  <div class="two rv" style="margin-top:72px;align-items:start">
+    <div><h2 style="font-size:34px">Designed for</h2><ul class="lim yes" style="padding:0;margin-top:14px">
+      <li><b>Local network observers.</b> They only see traffic to the allowed endpoint.</li>
+      <li><b>DNS and IPv6 leaks</b> from the browser session.</li>
+      <li><b>Persistent local traces</b> such as history, cache and session restore.</li>
+      <li><b>Some fingerprinting surfaces</b> through hardening and personas.</li>
+      <li><b>Silent tunnel failure</b> through the kill switch and exit check.</li></ul></div>
+    <div><h2 style="font-size:34px">What it does not solve</h2><ul class="lim" style="padding:0;margin-top:14px"><li><b>A compromised VPN extension or a logging provider.</b> The exit check proves tunnel use, not no-logs claims.</li><li><b>Local root or kernel compromise.</b></li><li><b>Full anonymity.</b> Fingerprinting is reduced, not eliminated.</li><li><b>Other apps on your host.</b> This is not a system VPN.</li><li><b>Windows isolation parity.</b> The experimental WFP mode is app-scoped, has no exit-IP verification and no service-managed enforcement.</li></ul></div></div>
+  <p class="note" style="margin-top:32px"><b>About the bundled 1VPN profile:</b> it uses free HTTPS proxies that present their own certificate, so real HTTPS sites show SSL_ERROR_BAD_CERT_DOMAIN. Never add an exception. Use it for leak testing only, and a WireGuard/OpenVPN system VPN or a local SOCKS proxy for real browsing.</p>
+</div></section>
+
+<section id="platforms"><div class="wrap">
+  <h2>Platform support</h2>
+  <div class="grid3 rv">
+    <div class="pl sp"><span class="bd">Primary</span><h3>Linux</h3><p>Full isolation: network namespace, nftables default-drop and the bubblewrap sandbox. Arch is the target and packaging files live in packaging/. No prebuilt Linux package yet, so install from source.</p></div>
+    <div class="pl sp"><span class="bd w">Experimental</span><h3>Windows 11 x64</h3><p>Native, app-scoped WFP enforcement for firefox.exe: default-block plus a pinned endpoint allowlist. Needs Administrator/UAC. Not equivalent to Linux netns isolation and currently without exit-IP or tunnel verification. <a href="https://github.com/x6mzat/privacyfox/blob/main/windows/README.md">Status and checklist</a></p></div>
+    <div class="pl sp"><span class="bd w">Untested</span><h3>Debian, Ubuntu, Fedora</h3><p>Expected to work with equivalent packages, but not covered by CI or the release checklist. Run privacyfox doctor and treat failures as blockers.</p></div>
+  </div>
+</div></section>
+
+<section id="docs"><div class="wrap">
+  <h2>Documentation</h2>
+  <div class="docs rv"><a class="doc sp" href="https://github.com/x6mzat/privacyfox/blob/main/THREAT-MODEL.md"><b>Threat model</b><span>Security boundaries and invariants</span></a><a class="doc sp" href="https://github.com/x6mzat/privacyfox/blob/main/docs/architecture.md"><b>Architecture</b><span>Module map and session lifecycle</span></a><a class="doc sp" href="https://github.com/x6mzat/privacyfox/blob/main/windows/README.md"><b>Windows WFP prototype</b><span>Status, limits and validation checklist</span></a><a class="doc sp" href="https://github.com/x6mzat/privacyfox/blob/main/docs/extension-profiles.md"><b>Extension profiles</b><span>Profile schema and step-by-step authoring</span></a><a class="doc sp" href="https://github.com/x6mzat/privacyfox/blob/main/docs/leak-testing.md"><b>Leak testing</b><span>Reproducible manual leak tests</span></a><a class="doc sp" href="https://github.com/x6mzat/privacyfox/blob/main/docs/comparison.md"><b>Comparison</b><span>Honest comparison with related tools</span></a><a class="doc sp" href="https://github.com/x6mzat/privacyfox/blob/main/SECURITY.md"><b>Security policy</b><span>How to report a vulnerability</span></a><a class="doc sp" href="https://github.com/x6mzat/privacyfox/blob/main/CHANGELOG.md"><b>Changelog</b><span>Notable changes between releases</span></a></div>
+</div></section>
+
+<section id="download"><div class="wrap">
+  <h2>Download</h2>
+  <div class="rel rv">
+    <h3 style="font-size:26px">Prebuilt Windows binaries: v0.1.2 <span style="color:var(--mute);font-weight:400;font-size:17px">released 2026-12-18</span></h3>
+    <p style="color:var(--mute);margin:8px 0 22px;max-width:64ch">The newest tag is v0.1.3, a Windows source build with no prebuilt assets attached. The latest release that ships executables is v0.1.2: branded GUI, app-scoped WFP enforcer, pinned hosts injection and temporary Firefox policies.</p>
+    <div class="cta" style="margin:0 0 26px">
+      <a class="btn p" href="https://github.com/x6mzat/privacyfox/releases/download/v0.1.2/privacyfox-gui.exe">privacyfox-gui.exe</a>
+      <a class="btn" href="https://github.com/x6mzat/privacyfox/releases/download/v0.1.2/PrivacyFoxWfpEnforcer.exe">PrivacyFoxWfpEnforcer.exe</a>
+      <a class="btn" href="https://github.com/x6mzat/privacyfox/releases">All releases</a>
+    </div>
+    <h3 style="font-size:17px;margin-bottom:10px">SHA-256 checksums</h3>
+    <div class="hr"><code>427017b0bf0db863e7e5e49792678ffdb829640b115a9094cc26afacf2fabf67</code><span>privacyfox-gui.exe</span><button class="cp s" data-c="427017b0bf0db863e7e5e49792678ffdb829640b115a9094cc26afacf2fabf67">Copy</button></div>
+    <div class="hr"><code>ebbde33f7512dfbb1a4f567d14f13ff2def93d3f30123606f854b94f2c5f9c97</code><span>PrivacyFoxWfpEnforcer.exe</span><button class="cp s" data-c="ebbde33f7512dfbb1a4f567d14f13ff2def93d3f30123606f854b94f2c5f9c97">Copy</button></div>
+    <pre style="margin-top:18px"><button class="cp" data-c="Get-FileHash .\privacyfox-gui.exe -Algorithm SHA256&#10;Get-FileHash .\PrivacyFoxWfpEnforcer.exe -Algorithm SHA256">Copy</button>Get-FileHash .\privacyfox-gui.exe -Algorithm SHA256
+Get-FileHash .\PrivacyFoxWfpEnforcer.exe -Algorithm SHA256</pre>
+    <p style="color:var(--mute);font-size:15px;margin-top:18px">Verify the SHA-256 before running. On Windows 11: run the GUI, choose a profile, start a session and approve the UAC prompt for the enforcer. This is an app-scoped experimental build with no exit-IP or tunnel verification. If the enforcer dies, the GUI or CLI terminates Firefox, but this is not a service-managed, crash-resilient enforcement plane. For full isolation, use Linux.</p>
+  </div>
+<h3 style="font-size:24px;margin:56px 0 6px">Release history</h3>
+  <div class="hist rv">
+    <div class="hrow"><a href="https://github.com/x6mzat/privacyfox/releases/tag/v0.1.3">v0.1.3</a><span>Windows-native WFP hardening follow-up: fail-closed session cleanup, enforcer admin, mutex, status and transaction hardening, CI fix and updated docs. Linux behaviour unchanged. Source build only.</span></div>
+    <div class="hrow"><a href="https://github.com/x6mzat/privacyfox/releases/tag/v0.1.2">v0.1.2</a><span>2026-12-18. Windows 11 WFP release with prebuilt GUI and enforcer, pinned hosts injection and session lifecycle fixes.</span></div>
+    <div class="hrow"><a href="https://github.com/x6mzat/privacyfox/releases/tag/v0.1.1">v0.1.1</a><span>2026-11-26. Initial fail-closed netns/nftables launcher with PyQt6 GUI, CLI, 1VPN profile, uBlock Origin, inspector and dev install flow.</span></div>
+  </div>
+</div></section>
+
+<section id="start"><div class="wrap">
+  <h2>Install</h2>
+  <div class="tabs" role="tablist" aria-label="Platform"><button data-t="lx" class="on">Linux</button><button data-t="wn">Windows 11 (experimental)</button></div>
+  <div class="tp on" id="t-lx"><div class="two">
+    <div><p class="lead">Arch is the primary target. Debian, Ubuntu and Fedora should work with equivalent packages but are untested. Treat any failure from <code style="font-family:var(--m)">privacyfox doctor</code> as a blocker.</p>
+    <div class="tags"><span>Linux 6.5+</span><span>Python 3.11+</span><span>Firefox 128+</span><span>nftables</span><span>iproute2</span><span>bubblewrap</span><span>polkit</span></div></div>
+    <div><pre><button class="cp" data-c="git clone https://github.com/x6mzat/privacyfox.git&#10;cd privacyfox&#10;python -m venv .venv&#10;.venv/bin/pip install -e .&#10;scripts/install-dev.sh&#10;.venv/bin/privacyfox doctor">Copy</button>git clone https://github.com/x6mzat/privacyfox.git
+cd privacyfox
+python -m venv .venv
+.venv/bin/pip install -e .
+scripts/install-dev.sh
+.venv/bin/privacyfox doctor</pre>
+  <p style="color:var(--mute);font-size:15px;margin-top:14px">The secure default also needs the signed verifier XPI. See the README for the full steps, then run <code style="font-family:var(--m)">privacyfox gui</code>.</p></div>
+  </div></div>
+  <div class="tp" id="t-wn"><div class="two">
+    <div><p class="lead">Native WFP enforcement for the selected firefox.exe. Run it from source, or download the v0.1.2 executables above.</p>
+    <ul class="lim" style="padding:0;margin-top:14px">
+      <li><b>Needs Administrator.</b> The GUI asks for UAC when a session starts. The CLI must run from an elevated PowerShell.</li>
+      <li><b>Not Linux-equivalent.</b> No netns isolation and no exit-IP verification, so no verified claim.</li>
+      <li><b>Fails closed on enforcer exit.</b> Firefox is terminated, though enforcement is not service-managed.</li></ul>
+    <p class="fine"><a href="https://github.com/x6mzat/privacyfox/blob/main/windows/README.md">Full status and validation checklist</a></p></div>
+    <div><pre><button class="cp" data-c="C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:exe /out:windows\service-cs\PrivacyFoxWfpEnforcer.exe windows\service-cs\PrivacyFoxWfpEnforcer.cs&#10;python -m privacyfox gui">Copy</button>C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:exe ^
+  /out:windows\service-cs\PrivacyFoxWfpEnforcer.exe ^
+  windows\service-cs\PrivacyFoxWfpEnforcer.cs
+python -m privacyfox gui</pre>
+    <pre style="margin-top:14px"><button class="cp" data-c="python -m privacyfox start &lt;profile-slug&gt;">Copy</button># elevated PowerShell
+python -m privacyfox start &lt;profile-slug&gt;</pre></div>
+  </div></div>
+</div></section>
+
+<section id="faq"><div class="wrap two">
+  <div class="rv"><h2>Questions</h2><p class="lead">Short answers, with the trade-offs left in.</p></div>
+  <div class="faq rv">
+    <details><summary>Is privacyFox a VPN?</summary><p>No. It launches one Firefox session inside an isolated namespace and routes it through a VPN or proxy extension. Nothing else on your system is covered.</p></details>
+    <details><summary>Why does Windows warn me when I run the exe?</summary><p>The Windows binaries are not code-signed yet, so SmartScreen may show a warning. Check the SHA-256 against the value on this page before you click Run anyway. Prefer to build it yourself? The source is MIT licensed.</p></details>
+    <details><summary>Is the Windows build as strong as Linux?</summary><p>No. It is experimental and app-scoped: the Windows Filtering Platform blocks DNS and IPv6 for firefox.exe and allows only pinned endpoints. There is no netns-equivalent isolation, no exit-IP or tunnel verification, and no Protected claim.</p></details>
+    <details><summary>What if the Windows enforcer crashes?</summary><p>The GUI or CLI terminates Firefox, so the session fails closed. Enforcement is still dynamic-session based and not service-managed, so it is not crash-resilient the way a persistent service would be.</p></details>
+    <details><summary>Why are the personas not random everything?</summary><p>Random (Firefox) picks one coherent Firefox identity per session. Mixing unrelated values creates a rarer, easier to spot fingerprint.</p></details>
+    <details><summary>Why is resistFingerprinting off in persona mode?</summary><p>Firefox ignores the user agent override when RFP is on. privacyFox uses Fingerprinting Protection and other hardening instead.</p></details>
+    <details><summary>A new IP broke my session. Is that a bug?</summary><p>No. CDN addresses rotate, and an address that is not in the reviewed profile is never trusted automatically. Review the new IP, update the YAML and start again.</p></details>
+  </div>
+</div></section>
+
+<footer><div class="wrap fc">
+  <div><b class="fb"><img src="assets/logo.svg" alt="privacyFox logo" width="30" height="30" decoding="async">privacyFox</b><p>A Firefox launcher that fails closed. Released under the MIT license.</p></div>
+  <div><h3>Project</h3><a href="https://github.com/x6mzat/privacyfox">GitHub</a><a href="https://github.com/x6mzat/privacyfox/releases">Releases</a><a href="https://github.com/x6mzat/privacyfox/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/x6mzat/privacyfox/blob/main/LICENSE">License</a></div>
+  <div><h3>Security</h3><a href="https://github.com/x6mzat/privacyfox/blob/main/THREAT-MODEL.md">Threat model</a><a href="https://github.com/x6mzat/privacyfox/blob/main/SECURITY.md">Report a vulnerability</a><a href="#download">Verify a download</a></div>
+</div>
+<div class="wrap legal"><p>Firefox is a trademark of the Mozilla Foundation. privacyFox is an independent project.</p></div></footer>
+<a id="top" href="#" aria-label="Back to top">Top</a>
+
+<script>
+// cursor glow + logo tilt
+const rm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+if(!rm)addEventListener('pointermove',e=>{document.body.style.setProperty('--mx',e.clientX+'px');document.body.style.setProperty('--my',e.clientY+'px');
+  const l=document.getElementById('logo'),x=(e.clientX/innerWidth-.5)*10,y=(e.clientY/innerHeight-.5)*-10;l.style.transform=`rotateY(${x}deg) rotateX(${y}deg)`});
+// reveal
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.12});
+document.querySelectorAll('.rv').forEach(n=>io.observe(n));
+// copy
+document.querySelectorAll('.cp').forEach(b=>b.onclick=()=>{navigator.clipboard.writeText(b.dataset.c.replace(/&#10;/g,'\n'));b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)});
+// kill switch demo
+const cv=document.getElementById('cv'),cx=cv.getContext('2d'),sw=document.getElementById('sw');
+let up=true,W,H,P=[],ok=0,dr=0,last=0;
+const okE=document.getElementById('ok'),drE=document.getElementById('dr'),lbl=document.getElementById('lbl');
+let NW=104;function size(){NW=innerWidth<480?72:104;const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;W=r.width;H=r.height;cv.width=W*d;cv.height=H*d;cx.setTransform(d,0,0,d,0,0)}
+addEventListener('resize',size);size();
+sw.onclick=()=>{up=!up;sw.setAttribute('aria-checked',up);lbl.textContent=up?'Tunnel verified':'Tunnel down, kill switch active'};
+function node(x,y,t,c){cx.fillStyle='#0c1510';cx.strokeStyle=c;cx.lineWidth=1.5;cx.beginPath();cx.roundRect(x-NW/2,y-24,NW,48,12);cx.fill();cx.stroke();
+  cx.fillStyle='#e6efe9';cx.font=(W<480?'600 11px':'600 14px')+' Bricolage Grotesque,system-ui';cx.textAlign='center';cx.fillText(t,x,y+5)}
+function frame(t){
+  cx.clearRect(0,0,W,H);
+  const y=H/2,a=W*.14,f=W*.5,e=W*.86,g=up?'#3be39a':'#e8b04a';
+  cx.strokeStyle='#1b2a22';cx.lineWidth=2;cx.beginPath();cx.moveTo(a,y);cx.lineTo(e,y);cx.stroke();
+  // firewall
+  cx.strokeStyle=g;cx.shadowColor=g;cx.shadowBlur=up?10:22;cx.lineWidth=up?2:4;cx.beginPath();cx.moveTo(f,y-70);cx.lineTo(f,y-(up?28:70)+ (up?0:0));cx.moveTo(f,y+(up?28:-70+140));cx.lineTo(f,y+70);cx.stroke();cx.shadowBlur=0;
+  if(!up){cx.beginPath();cx.moveTo(f,y-70);cx.lineTo(f,y+70);cx.stroke()}
+  node(a,y,'Firefox','#1f9d63');node(e,y,W<480?'Endpoint':'VPN endpoint',up?'#1f9d63':'#1b2a22');
+  cx.fillStyle='#8aa095';cx.font='13px JetBrains Mono,monospace';cx.fillText('nftables default-drop',f,y+92);
+  if(t-last>(rm?900:420)){last=t;P.push({x:a+NW/2,s:2+Math.random()*1.2,dns:Math.random()<.3,dead:0})}
+  P=P.filter(p=>{
+    if(!p.dead)p.x+=p.s;
+    const blocked=p.dns||!up;
+    if(!p.dead&&p.x>=f-6&&blocked){p.dead=1;dr++;drE.textContent=dr;p.t=t}
+    if(!p.dead&&p.x>e-NW/2){ok++;okE.textContent=ok;return false}
+    if(p.dead&&t-p.t>500)return false;
+    const c=p.dns?'#e8b04a':'#3be39a',al=p.dead?1-(t-p.t)/500:1;
+    cx.globalAlpha=al;cx.fillStyle=c;cx.shadowColor=c;cx.shadowBlur=12;cx.beginPath();cx.arc(p.x,y,p.dead?5+(t-p.t)/60:5,0,7);cx.fill();cx.shadowBlur=0;cx.globalAlpha=1;
+    if(p.dns&&!p.dead){cx.fillStyle=c;cx.font='11px JetBrains Mono,monospace';cx.fillText('DNS',p.x,y-14)}
+    return true});
+  requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+
+// progress
+const pg=document.getElementById('pg');addEventListener('scroll',()=>{pg.style.width=(scrollY/(document.documentElement.scrollHeight-innerHeight)*100)+'%'},{passive:true});
+// persona lab
+const PS={
+ ffL:{n:'Firefox on Linux',ua:'Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0',pl:'Linux x86_64',tz:'Europe/Berlin',lg:'en-US,en;q=0.5',w:'1366 x 768',f:'DejaVu Sans, Liberation Sans, Noto Sans'},
+ ffW:{n:'Firefox on Windows',ua:'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0',pl:'Win32',tz:'America/New_York',lg:'en-US,en;q=0.5',w:'1920 x 1080',f:'Arial, Calibri, Segoe UI'},
+ ffM:{n:'Firefox on macOS',ua:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:128.0) Gecko/20100101 Firefox/128.0',pl:'MacIntel',tz:'Europe/London',lg:'en-GB,en;q=0.5',w:'1440 x 900',f:'Helvetica Neue, Menlo, Geneva'},
+ chW:{n:'Chrome on Windows',ua:'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',pl:'Win32',tz:'America/Chicago',lg:'en-US,en;q=0.9',w:'1536 x 864',f:'Arial, Segoe UI, Verdana',x:1},
+ edW:{n:'Edge on Windows',ua:'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 Edg/126.0.0.0',pl:'Win32',tz:'Europe/Paris',lg:'en-US,en;q=0.9',w:'1920 x 1080',f:'Segoe UI, Calibri, Tahoma',x:1},
+ saM:{n:'Safari on macOS',ua:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15',pl:'MacIntel',tz:'America/Los_Angeles',lg:'en-US,en;q=0.9',w:'1440 x 900',f:'Helvetica Neue, Menlo, Avenir',x:1},
+ zeL:{n:'Zen on Linux',ua:'Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0',pl:'Linux x86_64',tz:'Europe/Amsterdam',lg:'en-US,en;q=0.5',w:'1600 x 900',f:'DejaVu Sans, Liberation Sans',x:1}};
+const FF=['ffL','ffW','ffM'];let cur='rand';
+const pd=document.getElementById('pd');
+function show(){
+  const k=cur==='rand'?FF[Math.floor(Math.random()*3)]:cur,p=PS[k];
+  document.getElementById('pn').textContent=(cur==='rand'?'Random: ':'')+p.n;
+  const rows=[['User agent',p.ua],['Platform',p.pl],['Timezone (TZ)',p.tz],['Accept-Language',p.lg],['Inner window',p.w],['Font whitelist',p.f]];
+  pd.innerHTML=rows.map(r=>`<dt>${r[0]}</dt><dd class="fl"></dd>`).join('');
+  pd.querySelectorAll('dd').forEach((d,i)=>d.textContent=rows[i][1]);
+  const b=document.getElementById('pb');b.textContent=p.x?'engine mismatch possible':'coherent';b.className='bd'+(p.x?' w':'');
+  document.getElementById('pm').textContent=p.x?'Firefox is still the engine underneath, so advanced fingerprinting can spot the difference.':'';
+}
+document.querySelectorAll('.pick button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.pick button').forEach(x=>x.classList.remove('on'));b.classList.add('on');cur=b.dataset.p;show()});
+document.getElementById('nf').onclick=show;show();
+
+// background network
+const bg=document.getElementById('bg'),bx=bg.getContext('2d');let NN=[],px=-999,py=-999;
+function bsz(){bg.width=innerWidth;bg.height=innerHeight;NN=Array.from({length:Math.min(70,innerWidth/20|0)},()=>({x:Math.random()*bg.width,y:Math.random()*bg.height,vx:(Math.random()-.5)*.28,vy:(Math.random()-.5)*.28}))}
+addEventListener('resize',bsz);bsz();addEventListener('pointermove',e=>{px=e.clientX;py=e.clientY});
+function bd(){bx.clearRect(0,0,bg.width,bg.height);
+ for(const a of NN){if(!rm){a.x+=a.vx;a.y+=a.vy;if(a.x<0||a.x>bg.width)a.vx*=-1;if(a.y<0||a.y>bg.height)a.vy*=-1}
+  bx.fillStyle='rgba(59,227,154,.7)';bx.beginPath();bx.arc(a.x,a.y,1.5,0,7);bx.fill();
+  for(const b of NN){const d=Math.hypot(a.x-b.x,a.y-b.y);if(d<130){bx.strokeStyle=`rgba(59,227,154,${.16*(1-d/130)})`;bx.beginPath();bx.moveTo(a.x,a.y);bx.lineTo(b.x,b.y);bx.stroke()}}
+  const m=Math.hypot(a.x-px,a.y-py);if(m<170){bx.strokeStyle=`rgba(59,227,154,${.45*(1-m/170)})`;bx.beginPath();bx.moveTo(a.x,a.y);bx.lineTo(px,py);bx.stroke()}}
+ if(!rm)requestAnimationFrame(bd)}
+bd();
+// spotlight, nav state
+document.querySelectorAll('.dos,.demo,.rel,.term').forEach(e=>e.classList.add('sp'));
+addEventListener('pointermove',e=>{const t=e.target.closest&&e.target.closest('.sp');if(t){const r=t.getBoundingClientRect();t.style.setProperty('--x',e.clientX-r.left+'px');t.style.setProperty('--y',e.clientY-r.top+'px')}});
+const nv=document.querySelector('nav');addEventListener('scroll',()=>nv.classList.toggle('sc',scrollY>20),{passive:true});
+const so=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)document.querySelectorAll('nav a.l').forEach(a=>a.classList.toggle('act',a.getAttribute('href')==='#'+e.target.id))}),{rootMargin:'-45% 0px -50% 0px'});
+document.querySelectorAll('section[id]').forEach(n=>so.observe(n));
+// terminal
+const TL=[['$ privacyfox doctor',''],['ok','nftables, iproute2, bubblewrap and polkit found'],['ok','network namespaces supported'],['$ privacyfox start 1vpn',''],['..','XPI digest matches the pinned SHA-256'],['ok','namespace created, default-drop rules applied'],['ok','DNS pinned, port 53 blocked, IPv6 dropped'],['ok','tmpfs profile mounted with noswap'],['ok','Firefox started inside the bubblewrap sandbox'],['ok','exit IP differs from origin IP'],['st','Protected']];
+const tp=document.getElementById('tp');let tdone=0;
+function typeT(){if(tdone)return;tdone=1;let i=0;
+ const esc=t=>t.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+ const line=()=>{if(i>=TL.length)return;const [k,t]=TL[i++];
+  if(rm){tp.insertAdjacentHTML('beforeend',fmt(k,t));line();return}
+  if(k[0]==='$'){let n=0;const sp=document.createElement('span');tp.append(sp);const iv=setInterval(()=>{sp.textContent=k.slice(0,++n);if(n>=k.length){clearInterval(iv);tp.append('\n');setTimeout(line,350)}},38)}
+  else{tp.insertAdjacentHTML('beforeend',fmt(k,t));setTimeout(line,k==='st'?0:420)}};
+ function fmt(k,t){if(k[0]==='
+ line()}
+new IntersectionObserver((es,o)=>{if(es[0].isIntersecting){typeT();o.disconnect()}},{threshold:.35}).observe(document.getElementById('tp'));
+
+// mobile menu, back to top
+const bu=document.getElementById('bu'),mm=document.getElementById('mm');
+const cm=()=>{mm.classList.remove('open');bu.setAttribute('aria-expanded','false')};
+bu.onclick=()=>{const o=mm.classList.toggle('open');bu.setAttribute('aria-expanded',o)};
+mm.querySelectorAll('a').forEach(a=>a.onclick=cm);
+addEventListener('keydown',e=>{if(e.key==='Escape')cm()});
+addEventListener('resize',()=>{if(innerWidth>820)cm()});
+const tb=document.getElementById('top');addEventListener('scroll',()=>tb.classList.toggle('show',scrollY>700),{passive:true});
+document.querySelectorAll('.pl,.doc').forEach(e=>e.classList.add('sp'));
+
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));document.querySelectorAll('.tp').forEach(p=>p.classList.toggle('on',p.id==='t-'+b.dataset.t))});
+</script>
+</body>
+</html>
+)return esc(k)+'\n';if(k==='ok')return `<span class="c">[ok]</span> ${esc(t)}\n`;if(k==='..')return `<span class="k">[..]</span> ${esc(t)}\n`;return `\n<span class="c">session status: ${esc(t)}</span>\n`}
+ line()}
+new IntersectionObserver((es,o)=>{if(es[0].isIntersecting){typeT();o.disconnect()}},{threshold:.35}).observe(document.getElementById('tp'));
+
+// mobile menu, back to top
+const bu=document.getElementById('bu'),mm=document.getElementById('mm');
+const cm=()=>{mm.classList.remove('open');bu.setAttribute('aria-expanded','false')};
+bu.onclick=()=>{const o=mm.classList.toggle('open');bu.setAttribute('aria-expanded',o)};
+mm.querySelectorAll('a').forEach(a=>a.onclick=cm);
+addEventListener('keydown',e=>{if(e.key==='Escape')cm()});
+addEventListener('resize',()=>{if(innerWidth>820)cm()});
+const tb=document.getElementById('top');addEventListener('scroll',()=>tb.classList.toggle('show',scrollY>700),{passive:true});
+document.querySelectorAll('.pl,.doc').forEach(e=>e.classList.add('sp'));
+
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));document.querySelectorAll('.tp').forEach(p=>p.classList.toggle('on',p.id==='t-'+b.dataset.t))});
+</script>
+</body>
+</html>
+
