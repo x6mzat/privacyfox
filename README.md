@@ -171,6 +171,31 @@ PRIVACYFOX_BWRAP_INTEGRATION=1 .venv/bin/python -m pytest -m privileged tests/in
 
 ---
 
+## Releases
+
+Prebuilt releases are published on the [GitHub Releases page](https://github.com/x6mzat/privacyfox/releases). Always download assets from that page and verify the published SHA-256 digest before running them.
+
+| Version | Date | Highlights | Assets |
+| --- | --- | --- | --- |
+| [v0.1.2](https://github.com/x6mzat/privacyfox/releases/tag/v0.1.2) | 2026-12-18 | Windows 11 WFP release: branded GUI + app-scoped WFP enforcer, pinned hosts injection, temporary Firefox policies, session lifecycle fixes. Linux behaviour unchanged. | [`privacyfox-gui.exe`](https://github.com/x6mzat/privacyfox/releases/download/v0.1.2/privacyfox-gui.exe), [`PrivacyFoxWfpEnforcer.exe`](https://github.com/x6mzat/privacyfox/releases/download/v0.1.2/PrivacyFoxWfpEnforcer.exe) |
+| [v0.1.1](https://github.com/x6mzat/privacyfox/releases/tag/v0.1.1) | 2026-11-26 | Initial fail-closed netns/nftables Firefox launcher with PyQt6 GUI, CLI, 1VPN profile, uBlock Origin, inspector, homepage/fingerprint UI and dev install flow. | Source tarball / zipball on the release page |
+
+### v0.1.2 asset checksums
+
+```
+427017b0bf0db863e7e5e49792678ffdb829640b115a9094cc26afacf2fabf67  privacyfox-gui.exe
+ebbde33f7512dfbb1a4f567d14f13ff2def93d3f30123606f854b94f2c5f9c97  PrivacyFoxWfpEnforcer.exe
+```
+
+> Note: the Windows WFP build is an app-scoped MVP and is **not** equivalent to the Linux netns isolation. It blocks DNS/IPv6 for Firefox and only allows pinned profile endpoints. For full isolation, use the Linux source install described below.
+
+### Installing from a release
+
+- **Windows 11:** download `privacyfox-gui.exe` from the latest release, verify the SHA-256, run it, choose a profile, start a session and approve the UAC prompt for the bundled enforcer.
+- **Linux:** no prebuilt Linux package is published yet; use the Arch packaging files under `packaging/` or the source install below.
+
+---
+
 ## Installation
 
 ### A) Arch Linux / packaging (recommended for end users)
@@ -616,6 +641,7 @@ tests/                   unit/integration tests
 - [`docs/comparison.md`](docs/comparison.md) — honest comparison with related tools
 - [`SECURITY.md`](SECURITY.md) — vulnerability reporting
 - [`CHANGELOG.md`](CHANGELOG.md) — notable changes
+- [Releases](https://github.com/x6mzat/privacyfox/releases) — published binaries, checksums and release notes
 
 ---
 
