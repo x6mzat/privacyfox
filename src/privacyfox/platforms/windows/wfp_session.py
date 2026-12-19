@@ -174,7 +174,7 @@ def run_windows_wfp_session(settings: Settings, profile: ExtensionProfile) -> in
         print(f"Starting Firefox profile (WFP-enforced): {paths.profile}", flush=True)
         ff = subprocess.Popen(args, env=env)
         try:
-            return wait_for_firefox_exit(ff, paths.profile)
+            return _wait_firefox_with_enforcer_guard(ff, enforcer_proc, paths.profile)
         except KeyboardInterrupt:
             ff.terminate()
             try:
@@ -225,6 +225,43 @@ def _drain(proc: subprocess.Popen[str]) -> None:
                 pass
     except Exception:
         pass
+
+
+def _wait_firefox_with_enforcer_guard(
+    ff: subprocess.Popen[str],
+    enforcer: subprocess.Popen[str],
+    profile: Path,
+) -> int:
+    """Wait for Firefox, but fail closed if the enforcer dies first.
+
+    The enforcer uses a dynamic WFP session: if it exits/crashes, filters are
+    removed by BFE. In that case we terminate Firefox and return non-zero so the
+    caller never reports a normal protected session end.
+    """
+    while True:
+        ff_code = ff.poll()
+        if ff_code is not None:
+            # Browser exited; wait for profile-tree cleanup semantics.
+            try:
+                return wait_for_firefox_exit(ff, profile)
+            except Exception:
+                return int(ff_code)
+        if enforcer.poll() is not None:
+            print(
+                "ERROR: WFP enforcer exited unexpectedly while Firefox was running; terminating Firefox (fail closed).",
+                flush=True,
+            )
+            with contextlib.suppress(Exception):
+                terminate_firefox_for_profile(profile)
+            with contextlib.suppress(Exception):
+                if ff.poll() is None:
+                    ff.terminate()
+                    ff.wait(timeout=5)
+            with contextlib.suppress(Exception):
+                if ff.poll() is None:
+                    ff.kill()
+            return 1
+        time.sleep(0.5)
 
 
 def _stop_enforcer(proc: subprocess.Popen[str]) -> None:

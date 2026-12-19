@@ -221,17 +221,39 @@ def _kernel_version(release: str) -> tuple[int, ...]:
 
 def _check_windows_preview(settings: Settings) -> list[CheckResult]:
     results: list[CheckResult] = []
-    # Windows 11 target; we still report clearly when backend is not enforcing.
+    # Windows 11 target; report actual MVP state honestly.
     release = platform.release()
     version = platform.version()
-    results.append(
-        CheckResult(
-            "windows backend",
-            CheckStatus.WARN,
-            "Windows native WFP/service backend not implemented yet (preview mode only)",
-            "do not rely on this mode for leak protection; it can launch an isolated Firefox profile but does not enforce WFP kill-switch/DNS/IPv6 controls",
+    enforcer = None
+    try:
+        from privacyfox.platforms.windows.wfp_session import find_wfp_enforcer
+
+        enforcer = find_wfp_enforcer()
+    except Exception:
+        enforcer = None
+
+    if enforcer is not None and enforcer.is_file():
+        results.append(
+            CheckResult(
+                "windows backend",
+                CheckStatus.WARN,
+                f"Windows app-scoped WFP enforcer found (MVP): {enforcer}",
+                "enforcement is per-Firefox-app and dynamic (filters removed when enforcer exits). "
+                "No service-managed persistence, no exit-IP verification, not equivalent to Linux netns isolation. "
+                "Use only after validating on a Windows 11 VM/Admin session.",
+            )
         )
-    )
+    else:
+        results.append(
+            CheckResult(
+                "windows backend",
+                CheckStatus.FAIL,
+                "Windows WFP enforcer not found",
+                "build windows/service-cs/PrivacyFoxWfpEnforcer.cs with csc.exe or place PrivacyFoxWfpEnforcer.exe next to the app; "
+                "without it, protected Windows sessions cannot start",
+            )
+        )
+
     results.append(
         CheckResult(
             "windows version",
@@ -534,7 +556,7 @@ def _check_windows_service() -> CheckResult:
             "windows service",
             CheckStatus.WARN,
             f"service not reachable ({exc})",
-            "install/start the privacyFox Windows service; preview mode remains non-protective",
+            "native Windows service/WFP-manager is not implemented in this repo build; current GUI uses an elevated per-session enforcer process",
         )
     if status.wfp_ready:
         return CheckResult(
@@ -546,7 +568,7 @@ def _check_windows_service() -> CheckResult:
         "windows service",
         CheckStatus.WARN,
         f"{status.service} v{status.version} reachable but not enforcing (enforcement={status.enforcement})",
-        status.message or "WFP enforcement is not implemented/enabled yet; do not treat sessions as protected",
+        status.message or "service is reachable but reports no active WFP enforcement; do not treat sessions as protected",
     )
 
 

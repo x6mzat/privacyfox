@@ -114,8 +114,9 @@ class MainWindow(QMainWindow):
         self._log("privacyFox is ready. The kill switch closes before Firefox starts.")
         if os.name == "nt":
             self._log(
-                "Windows native WFP kill-switch/DNS/IPv6 enforcement is not active in this build yet. "
-                "Do not treat sessions as protected until the Windows service is installed and verified.",
+                "Windows mode: app-scoped WFP enforcer (MVP). While the enforcer is active, Firefox app traffic is default-blocked "
+                "except pinned endpoints; DNS/IPv6 are blocked for that app. This is NOT Linux netns isolation and there is no "
+                "exit-IP leak verification yet. If the enforcer exits unexpectedly, Firefox is terminated (fail-closed).",
                 "warning",
             )
         elif self.settings.sandbox == "none":

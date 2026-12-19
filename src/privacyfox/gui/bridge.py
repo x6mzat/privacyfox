@@ -73,6 +73,8 @@ class HelperBridge(QObject):
         self._preview_profile = None
         self._preview_profile_path: Path | None = None
         self._preview_started_at: datetime | None = None
+        self._preview_enforcer: _WindowsProcessHandle | None = None
+        self._preview_session = None
 
     # ------------------------------------------------------------------
     # Callbacks from the client's reader thread
@@ -438,7 +440,39 @@ class HelperBridge(QObject):
             pass
 
     def _monitor_windows_preview(self, proc, session, enforcer=None, profile_dir=None) -> None:
-        wait_for_firefox_exit(proc, profile_dir or "")
+        # Fail closed: if the enforcer exits while Firefox is still running,
+        # WFP filters are gone (dynamic session). Terminate Firefox and report
+        # ERROR instead of leaving an unprotected browser running.
+        enforcer_dead = False
+        while True:
+            if proc.poll() is not None:
+                break
+            if enforcer is not None and enforcer.poll() is not None:
+                enforcer_dead = True
+                self.log_message.emit(
+                    "WFP enforcer exited unexpectedly; terminating Firefox (fail closed).",
+                    "error",
+                )
+                try:
+                    if profile_dir is not None:
+                        terminate_firefox_for_profile(profile_dir)
+                    else:
+                        proc.terminate()
+                        proc.wait(timeout=5)
+                except Exception:
+                    with contextlib.suppress(Exception):
+                        proc.kill()
+                    with contextlib.suppress(Exception):
+                        proc.wait(timeout=2)
+                break
+            time.sleep(0.5)
+
+        # Ensure the launcher/profile process tree has fully exited before cleanup.
+        try:
+            wait_for_firefox_exit(proc, profile_dir or "")
+        except Exception:
+            pass
+
         with self._state_lock:
             if self._preview_proc is proc:
                 self._preview_proc = None
@@ -454,12 +488,24 @@ class HelperBridge(QObject):
             session.cleanup()
         except Exception as exc:
             self.log_message.emit(f"Cleanup warning: {exc}", "warning")
-        self.status_changed.emit(
-            StatusSnapshot(
-                state=SessionState.IDLE,
-                message="Windows session closed; WFP filters removed (if active).",
+
+        if enforcer_dead:
+            self.status_changed.emit(
+                StatusSnapshot(
+                    state=SessionState.ERROR,
+                    message=(
+                        "Windows WFP enforcer exited unexpectedly. Firefox was terminated "
+                        "to avoid unprotected browsing. Protection is NOT active."
+                    ),
+                )
             )
-        )
+        else:
+            self.status_changed.emit(
+                StatusSnapshot(
+                    state=SessionState.IDLE,
+                    message="Windows session closed; WFP filters removed (if active).",
+                )
+            )
 
     def _stop_windows_preview(self) -> None:
         proc = self._preview_proc
