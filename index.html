@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -234,6 +234,22 @@ footer .legal{display:block;margin-top:34px;padding-top:22px;border-top:1px soli
 .hrow a{font:500 16px var(--m)}.hrow span{color:var(--mute);font-size:15.5px}
 @media(max-width:620px){.hrow{grid-template-columns:1fr}.tabs button{flex:1 1 auto}}
 </style>
+<style id="fx">
+.hero .wrap>div:first-child>*{animation:in .8s cubic-bezier(.2,.7,.2,1) backwards}
+.hero .wrap>div:first-child>:nth-child(2){animation-delay:.12s}
+.hero .wrap>div:first-child>:nth-child(3){animation-delay:.24s}
+.hero .wrap>div:first-child>:nth-child(4){animation-delay:.36s}
+@keyframes in{from{opacity:0;transform:translateY(22px);filter:blur(8px)}}
+.rip{position:absolute;border-radius:50%;background:rgba(255,255,255,.35);transform:scale(0);animation:rip .6s ease-out forwards;pointer-events:none}
+@keyframes rip{to{transform:scale(1);opacity:0}}
+.pl{transform-style:preserve-3d}
+.demo.down{border-color:var(--warn)!important;box-shadow:0 0 80px rgba(232,176,74,.25)!important;animation:shake .4s}
+@keyframes shake{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+.st{opacity:0;transform:translateX(-18px);transition:opacity .5s,transform .5s,background .25s,padding .25s}
+.st.in{opacity:1;transform:none}
+::selection{background:var(--em);color:#fff}
+</style>
+<noscript><style>.rv{opacity:1;transform:none}.tp{display:block}</style></noscript>
 </head>
 <body>
 <a class="skip" href="#demo">Skip to content</a>
@@ -559,24 +575,32 @@ document.querySelectorAll('.pl,.doc').forEach(e=>e.classList.add('sp'));
 
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));document.querySelectorAll('.tp').forEach(p=>p.classList.toggle('on',p.id==='t-'+b.dataset.t))});
 </script>
-</body>
-</html>
-)return esc(k)+'\n';if(k==='ok')return `<span class="c">[ok]</span> ${esc(t)}\n`;if(k==='..')return `<span class="k">[..]</span> ${esc(t)}\n`;return `\n<span class="c">session status: ${esc(t)}</span>\n`}
- line()}
-new IntersectionObserver((es,o)=>{if(es[0].isIntersecting){typeT();o.disconnect()}},{threshold:.35}).observe(document.getElementById('tp'));
-
-// mobile menu, back to top
-const bu=document.getElementById('bu'),mm=document.getElementById('mm');
-const cm=()=>{mm.classList.remove('open');bu.setAttribute('aria-expanded','false')};
-bu.onclick=()=>{const o=mm.classList.toggle('open');bu.setAttribute('aria-expanded',o)};
-mm.querySelectorAll('a').forEach(a=>a.onclick=cm);
-addEventListener('keydown',e=>{if(e.key==='Escape')cm()});
-addEventListener('resize',()=>{if(innerWidth>820)cm()});
-const tb=document.getElementById('top');addEventListener('scroll',()=>tb.classList.toggle('show',scrollY>700),{passive:true});
-document.querySelectorAll('.pl,.doc').forEach(e=>e.classList.add('sp'));
-
-document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));document.querySelectorAll('.tp').forEach(p=>p.classList.toggle('on',p.id==='t-'+b.dataset.t))});
+<script>
+(()=>{
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const demo=document.querySelector('#demo .demo'),sw=document.getElementById('sw');
+sw.addEventListener('click',()=>demo.classList.toggle('down',sw.getAttribute('aria-checked')==='false'));
+if(calm)return;
+document.querySelectorAll('.btn,.pick button,.tabs button').forEach(b=>b.addEventListener('pointerdown',e=>{
+  const r=b.getBoundingClientRect(),d=Math.max(r.width,r.height)*2,i=document.createElement('span');
+  if(getComputedStyle(b).position==='static')b.style.position='relative';
+  b.style.overflow='hidden';i.className='rip';
+  i.style.cssText=`width:${d}px;height:${d}px;left:${e.clientX-r.left-d/2}px;top:${e.clientY-r.top-d/2}px`;
+  b.append(i);setTimeout(()=>i.remove(),650);
+}));
+if(matchMedia('(hover:hover)').matches)document.querySelectorAll('.pl').forEach(c=>{
+  c.onpointermove=e=>{const r=c.getBoundingClientRect(),x=(e.clientX-r.left)/r.width-.5,y=(e.clientY-r.top)/r.height-.5;
+    c.style.transform=`perspective(700px) rotateX(${-y*7}deg) rotateY(${x*7}deg) translateY(-4px)`};
+  c.onpointerleave=()=>c.style.transform='';
+});
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.2});
+document.querySelectorAll('.steps>div').forEach((n,i)=>{n.classList.add('st');n.style.transitionDelay=i%3*.08+'s';io.observe(n);
+  n.addEventListener('transitionend',()=>n.style.transitionDelay='',{once:true})});
+const h=document.querySelector('.hero h1 span'),t=h.textContent,C='01#$%&/<>[]{}';let f=0;
+h.setAttribute('aria-label',t);
+const iv=setInterval(()=>{f++;h.textContent=[...t].map((c,i)=>c===' '||i<f/2?c:C[Math.random()*C.length|0]).join('');
+  if(f>=t.length*2){clearInterval(iv);h.textContent=t}},35);
+})();
 </script>
 </body>
 </html>
-
